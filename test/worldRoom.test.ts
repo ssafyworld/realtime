@@ -35,6 +35,7 @@ function seed(id: number, overrides: Partial<Presence> = {}) {
     nickname: `user${id}`,
     avatar_colors: ['#111111', '#222222', '#333333', '#444444'],
     studying: false,
+    study_started_at: null,
     ...overrides,
   })
 }
@@ -120,13 +121,29 @@ describe('접속과 인증', () => {
     expect(Array.from(me.colors)).toEqual(['#111111', '#222222', '#333333', '#444444'])
   })
 
+  it('공부 중에 입장하면 시작 시각이 상태에 실린다', async () => {
+    seed(1, { studying: true, study_started_at: 1_700_000_000_000 })
+    const room = track(await login(1).joinOrCreate(ROOM_NAME))
+    await waitFor(() => worldOf(room).size === 1)
+    const me = worldOf(room).get(room.sessionId)
+    expect(me.studying).toBe(true)
+    expect(me.studyStartedAt).toBe(1_700_000_000_000)
+  })
+
+  it('공부 중이 아니면 시작 시각은 0이다', async () => {
+    seed(1)
+    const room = track(await login(1).joinOrCreate(ROOM_NAME))
+    await waitFor(() => worldOf(room).size === 1)
+    expect(worldOf(room).get(room.sessionId).studyStartedAt).toBe(0)
+  })
+
   it('상태에 userId와 개인정보가 없다', async () => {
     seed(7)
     const room = track(await login(7).joinOrCreate(ROOM_NAME))
     await waitFor(() => worldOf(room).size === 1)
     const me = worldOf(room).get(room.sessionId)
     const serialized = JSON.stringify(me.toJSON())
-    expect(Object.keys(me.toJSON()).sort()).toEqual(['colors', 'expression', 'facing', 'moving', 'nickname', 'studying', 'vx', 'vy', 'x', 'y'])
+    expect(Object.keys(me.toJSON()).sort()).toEqual(['colors', 'expression', 'facing', 'moving', 'nickname', 'studyStartedAt', 'studying', 'vx', 'vy', 'x', 'y'])
     expect(serialized).not.toContain('userId')
   })
 
@@ -324,10 +341,16 @@ describe('표시 정보 갱신', () => {
     seed(1)
     const a = track(await login(1).joinOrCreate(ROOM_NAME))
     await waitFor(() => worldOf(a).size === 1)
-    seed(1, { studying: true, nickname: '새이름', avatar_colors: ['#aaaaaa', '#bbbbbb', '#cccccc', '#dddddd'] })
+    seed(1, {
+      studying: true,
+      study_started_at: 1_700_000_000_000,
+      nickname: '새이름',
+      avatar_colors: ['#aaaaaa', '#bbbbbb', '#cccccc', '#dddddd'],
+    })
     a.send('presence-refresh')
     await waitFor(() => worldOf(a).get(a.sessionId).studying === true)
     const me = worldOf(a).get(a.sessionId)
+    expect(me.studyStartedAt).toBe(1_700_000_000_000)
     expect(me.nickname).toBe('새이름')
     expect(Array.from(me.colors)[0]).toBe('#aaaaaa')
   })
@@ -336,12 +359,13 @@ describe('표시 정보 갱신', () => {
     seed(1)
     const a = track(await login(1).joinOrCreate(ROOM_NAME))
     await waitFor(() => worldOf(a).size === 1)
-    seed(1, { studying: true })
+    seed(1, { studying: true, study_started_at: 1_700_000_000_000 })
     a.send('presence-refresh')
     await waitFor(() => worldOf(a).get(a.sessionId).studying === true)
     seed(1, { studying: false })
     a.send('presence-refresh')
     await waitFor(() => worldOf(a).get(a.sessionId).studying === false, 3000)
+    expect(worldOf(a).get(a.sessionId).studyStartedAt).toBe(0)
   })
 
   it('조회 중에 요청이 오면 끝난 뒤 다시 조회한다', async () => {

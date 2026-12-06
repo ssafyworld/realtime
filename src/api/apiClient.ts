@@ -5,6 +5,7 @@ export type Presence = {
   nickname: string | null
   avatar_colors: string[] | null
   studying: boolean
+  study_started_at: number | null
 }
 
 export class ApiError extends Error {

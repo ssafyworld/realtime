@@ -42,6 +42,7 @@ type AuthData = {
   nickname: string
   colors: string[] | null
   studying: boolean
+  studyStartedAt: number
 }
 
 type Session = {
@@ -106,6 +107,7 @@ export function createWorldRoom(deps: WorldRoomDeps) {
         nickname: presence.nickname,
         colors: presence.avatar_colors,
         studying: presence.studying,
+        studyStartedAt: presence.study_started_at ?? 0,
       }
     }
 
@@ -135,6 +137,7 @@ export function createWorldRoom(deps: WorldRoomDeps) {
       player.facing = 'right'
       player.moving = false
       player.studying = auth.studying
+      player.studyStartedAt = auth.studyStartedAt
       player.expression = 'default'
       this.state.players.set(client.sessionId, player)
 
@@ -292,6 +295,7 @@ export function createWorldRoom(deps: WorldRoomDeps) {
         if (presence.nickname) player.nickname = presence.nickname
         if (presence.avatar_colors) player.colors = colorsOf(presence.avatar_colors)
         player.studying = presence.studying
+        player.studyStartedAt = presence.study_started_at ?? 0
       } catch {
         return
       } finally {
