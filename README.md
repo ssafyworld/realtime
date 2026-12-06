@@ -1,1 +1,38 @@
 # realtime
+
+SSAFY WORLD 실시간 서버. Colyseus(WebSocket)로 접속, 이동 동기화, 전체 채팅을 처리한다. DB는 쓰지 않고 `api/`에 묻는다.
+
+## 요구 사항
+
+- Node 22.18+ 또는 24.12+ (`.nvmrc` 참고), pnpm
+- Redis (`infra/`의 `docker compose up -d redis`)
+- 실행 중인 `api/` 서버
+
+## 환경 변수
+
+`.env.example`을 복사해 `.env`로 쓴다.
+
+| 이름 | 설명 |
+| --- | --- |
+| `PORT` | 서버 포트 (기본 2567) |
+| `API_BASE_URL` | `api/` 주소 |
+| `REDIS_URL` | Redis 주소 |
+| `REALTIME_SERVICE_TOKEN` | `api/`의 `REALTIME_SERVICE_TOKEN`과 같은 값 (필수, `.env.example`은 비어 있으니 직접 채운다) |
+| `ALLOWED_ORIGINS` | 접속을 허용할 Origin, 쉼표로 구분 (필수) |
+| `SPAWN_X`, `SPAWN_Y` | 접속 시 시작 위치 |
+
+## 명령
+
+- `pnpm dev`: 개발 서버
+- `pnpm build` / `pnpm start`: 빌드 후 실행
+- `pnpm type-check`: 타입 검사
+- `pnpm test`: 테스트
+
+## 동작
+
+- 접속: 브라우저 쿠키를 `api/`의 `/api/auth/me/`로 확인하고, 내부 API로 닉네임·색상·공부 여부를 가져온다.
+- 같은 계정의 두 번째 접속은 다른 방·다른 프로세스까지 거부한다 (`already-connected`). Redis에 계정별 잠금(60초 TTL, 20초마다 갱신)을 둔다.
+- 옛 세션이 끊겨 재접속을 기다리는 중이면, 새 접속이 그 자리를 밀어내고 들어온다. 옛 토큰은 무효가 된다.
+- 이동: 클라이언트가 보낸 위치를 이동 예산(속도)으로 검사한다. 어긋나면 `correction`으로 되돌린다. 벽 검사는 아직 없다.
+- 채팅: 기록 없음, 200자(코드 포인트 기준), 5초에 5개. 제어 문자·보이지 않는 서식 문자(제로폭, 방향 조작)는 지운다.
+- 끊김: 15초 안에 같은 토큰으로 재접속하면 자리를 유지한다.
