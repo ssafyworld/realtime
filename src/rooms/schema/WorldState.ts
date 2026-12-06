@@ -11,6 +11,7 @@ export const PlayerState = schema(
     facing: t.string(),
     moving: t.boolean(),
     studying: t.boolean(),
+    studyStartedAt: t.number(),
     expression: t.string(),
   },
   'PlayerState',
