@@ -1,0 +1,306 @@
+import { matchMaker, Room, ServerError, type AuthContext, type Client } from '@colyseus/core'
+
+import { ApiError, type ApiClient, type Presence } from '../api/apiClient.ts'
+import { allowChat } from '../chat/chatThrottle.ts'
+import { parseChat } from '../chat/chatMessage.ts'
+import {
+  MAX_CLIENTS,
+  MAX_MESSAGES_PER_SECOND,
+  MSG_CHAT,
+  MSG_CHAT_REJECTED,
+  MSG_CORRECTION,
+  MSG_MOVE,
+  MSG_EXPRESSION,
+  MSG_PRESENCE_REFRESH,
+  PATCH_RATE_MS,
+  PRESENCE_REFRESH_MIN_INTERVAL_MS,
+  RECONNECT_SECONDS,
+  REJECT_API_UNAVAILABLE,
+  REJECT_DUPLICATE,
+  REJECT_NO_PROFILE,
+  REJECT_ORIGIN,
+  REJECT_UNAUTHENTICATED,
+  USER_LOCK_RENEW_MS,
+  USER_LOCK_TTL_SECONDS,
+} from '../constants.ts'
+import { applyMove, createMoveBudget, type MoveBudget, type Point } from '../movement/moveBudget.ts'
+import { parseExpression } from '../expression/expressionMessage.ts'
+import { parseMove } from '../movement/moveMessage.ts'
+import { createMotionSample, estimateVelocity, type MotionSample } from '../movement/velocity.ts'
+import { isAllowedOrigin } from '../origin.ts'
+import { PlayerState, WorldState, colorsOf } from './schema/WorldState.ts'
+import { createUserLock, type UserLock } from './userLock.ts'
+
+export type WorldRoomDeps = {
+  api: ApiClient
+  spawn: Point
+  allowedOrigins: readonly string[]
+}
+
+type AuthData = {
+  userId: number
+  nickname: string
+  colors: string[] | null
+  studying: boolean
+}
+
+type Session = {
+  userId: number
+  budget: MoveBudget
+  motion: MotionSample
+  chatTimestamps: number[]
+  lastRefreshAt: number
+  refreshing: boolean
+  refreshQueued: boolean
+  refreshScheduled: boolean
+  reconnection?: ReturnType<Room['allowReconnection']>
+}
+
+const FORBIDDEN = 403
+
+function toMeError(error: unknown): ServerError {
+  if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+    return new ServerError(FORBIDDEN, REJECT_UNAUTHENTICATED)
+  }
+  return toUnavailableError(error)
+}
+
+function toUnavailableError(error: unknown): ServerError {
+  console.error('api 호출 실패', error)
+  return new ServerError(503, REJECT_API_UNAVAILABLE)
+}
+
+export function createWorldRoom(deps: WorldRoomDeps) {
+  return class WorldRoom extends Room<{ state: WorldState }> {
+    maxClients = MAX_CLIENTS
+    patchRate = PATCH_RATE_MS
+    maxMessagesPerSecond = MAX_MESSAGES_PER_SECOND
+    state = new WorldState()
+
+    private readonly sessions = new Map<string, Session>()
+    private userLock!: UserLock
+
+    static async onAuth(_token: string, _options: unknown, context: AuthContext): Promise<AuthData> {
+      if (!isAllowedOrigin(context.headers.get('origin'), deps.allowedOrigins)) {
+        throw new ServerError(FORBIDDEN, REJECT_ORIGIN)
+      }
+      const cookie = context.headers.get('cookie')
+      if (!cookie) throw new ServerError(FORBIDDEN, REJECT_UNAUTHENTICATED)
+
+      let userId: number
+      try {
+        userId = (await deps.api.fetchMe(cookie)).id
+      } catch (error) {
+        throw toMeError(error)
+      }
+      let presence: Presence
+      try {
+        presence = await deps.api.fetchPresence(userId)
+      } catch (error) {
+        throw toUnavailableError(error)
+      }
+      if (!presence.nickname) throw new ServerError(FORBIDDEN, REJECT_NO_PROFILE)
+
+      return {
+        userId,
+        nickname: presence.nickname,
+        colors: presence.avatar_colors,
+        studying: presence.studying,
+      }
+    }
+
+    onCreate() {
+      this.userLock = createUserLock(this.presence, USER_LOCK_TTL_SECONDS)
+      this.clock.setInterval(() => this.renewLocks(), USER_LOCK_RENEW_MS)
+      this.onMessage(MSG_MOVE, (client, message) => this.handleMove(client, message))
+      this.onMessage(MSG_CHAT, (client, message) => this.handleChat(client, message))
+      this.onMessage(MSG_EXPRESSION, (client, message) => this.handleExpression(client, message))
+      this.onMessage(MSG_PRESENCE_REFRESH, (client) => this.requestPresenceRefresh(client.sessionId))
+    }
+
+    async onJoin(client: Client, _options: unknown, auth: AuthData) {
+      const holder = { roomId: this.roomId, sessionId: client.sessionId, dropped: false }
+      const acquired = await this.userLock.acquire(auth.userId, holder, async (current) => {
+        await matchMaker.remoteRoomCall(current.roomId, 'evictDropped', [current.sessionId])
+      })
+      if (!acquired) throw new ServerError(FORBIDDEN, REJECT_DUPLICATE)
+
+      const player = new PlayerState()
+      player.nickname = auth.nickname
+      player.colors = colorsOf(auth.colors)
+      player.x = deps.spawn.x
+      player.y = deps.spawn.y
+      player.vx = 0
+      player.vy = 0
+      player.facing = 'right'
+      player.moving = false
+      player.studying = auth.studying
+      player.expression = 'default'
+      this.state.players.set(client.sessionId, player)
+
+      this.sessions.set(client.sessionId, {
+        userId: auth.userId,
+        budget: createMoveBudget(Date.now()),
+        motion: createMotionSample(deps.spawn.x, deps.spawn.y, Date.now()),
+        chatTimestamps: [],
+        lastRefreshAt: 0,
+        refreshing: false,
+        refreshQueued: false,
+        refreshScheduled: false,
+      })
+    }
+
+    async onDrop(client: Client) {
+      const session = this.sessions.get(client.sessionId)
+      const player = this.state.players.get(client.sessionId)
+      if (player) player.moving = false
+      if (!session) return
+      const holder = { roomId: this.roomId, sessionId: client.sessionId, dropped: true }
+      session.reconnection = this.allowReconnection(client, RECONNECT_SECONDS)
+      await this.userLock.setDropped(session.userId, holder).catch(() => undefined)
+      try {
+        await session.reconnection
+      } catch {
+        return
+      }
+      session.reconnection = undefined
+      await this.userLock.setDropped(session.userId, { ...holder, dropped: false }).catch(() => undefined)
+    }
+
+    async onLeave(client: Client) {
+      const session = this.sessions.get(client.sessionId)
+      if (session) await this.userLock.release(session.userId, client.sessionId).catch(() => undefined)
+      this.sessions.delete(client.sessionId)
+      this.state.players.delete(client.sessionId)
+    }
+
+    async onDispose() {
+      const releases = Array.from(this.sessions, ([sessionId, session]) =>
+        this.userLock.release(session.userId, sessionId).catch(() => undefined),
+      )
+      await Promise.all(releases)
+    }
+
+    async evictDropped(sessionId: string) {
+      const session = this.sessions.get(sessionId)
+      if (!session?.reconnection) return
+      session.reconnection.reject()
+      await this.userLock.release(session.userId, sessionId)
+    }
+
+    private renewLocks() {
+      for (const session of this.sessions.values()) {
+        void this.userLock.renew(session.userId).catch(() => undefined)
+      }
+    }
+
+    private handleMove(client: Client, message: unknown) {
+      const session = this.sessions.get(client.sessionId)
+      const player = this.state.players.get(client.sessionId)
+      const parsed = parseMove(message)
+      if (!session || !player || !parsed) return
+
+      const now = Date.now()
+      const result = applyMove(session.budget, { x: player.x, y: player.y }, parsed, now)
+      if (!result.accepted) {
+        player.vx = 0
+        player.vy = 0
+        session.motion = { ...session.motion, vx: 0, vy: 0 }
+        client.send(MSG_CORRECTION, result.position)
+        return
+      }
+      const velocity = estimateVelocity(session.motion, {
+        x: result.position.x,
+        y: result.position.y,
+        at: now,
+        moving: parsed.moving,
+      })
+      player.x = result.position.x
+      player.y = result.position.y
+      player.vx = velocity.vx
+      player.vy = velocity.vy
+      player.facing = parsed.facing
+      player.moving = parsed.moving
+      session.motion = {
+        x: player.x,
+        y: player.y,
+        at: now,
+        moving: parsed.moving,
+        vx: velocity.vx,
+        vy: velocity.vy,
+      }
+    }
+
+    private handleExpression(client: Client, message: unknown) {
+      const player = this.state.players.get(client.sessionId)
+      const expression = parseExpression(message)
+      if (!player || !expression) return
+      player.expression = expression
+    }
+
+    private handleChat(client: Client, message: unknown) {
+      const session = this.sessions.get(client.sessionId)
+      const player = this.state.players.get(client.sessionId)
+      if (!session || !player) return
+
+      const parsed = parseChat(message)
+      if (!parsed.ok) {
+        client.send(MSG_CHAT_REJECTED, { reason: parsed.reason })
+        return
+      }
+      const now = Date.now()
+      if (!allowChat(session.chatTimestamps, now)) {
+        client.send(MSG_CHAT_REJECTED, { reason: 'rate-limited' })
+        return
+      }
+      this.broadcast(MSG_CHAT, {
+        sessionId: client.sessionId,
+        nickname: player.nickname,
+        text: parsed.text,
+        at: now,
+      })
+    }
+
+    private requestPresenceRefresh(sessionId: string) {
+      const session = this.sessions.get(sessionId)
+      if (!session || session.refreshScheduled) return
+      if (session.refreshing) {
+        session.refreshQueued = true
+        return
+      }
+      const wait = PRESENCE_REFRESH_MIN_INTERVAL_MS - (Date.now() - session.lastRefreshAt)
+      if (wait > 0) {
+        session.refreshScheduled = true
+        this.clock.setTimeout(() => {
+          session.refreshScheduled = false
+          void this.refreshPresence(sessionId)
+        }, wait)
+        return
+      }
+      void this.refreshPresence(sessionId)
+    }
+
+    private async refreshPresence(sessionId: string) {
+      const session = this.sessions.get(sessionId)
+      if (!session || session.refreshing) return
+      session.lastRefreshAt = Date.now()
+      session.refreshing = true
+      try {
+        const presence = await deps.api.fetchPresence(session.userId)
+        const player = this.state.players.get(sessionId)
+        if (!player) return
+        if (presence.nickname) player.nickname = presence.nickname
+        if (presence.avatar_colors) player.colors = colorsOf(presence.avatar_colors)
+        player.studying = presence.studying
+      } catch {
+        return
+      } finally {
+        session.refreshing = false
+        if (session.refreshQueued) {
+          session.refreshQueued = false
+          this.requestPresenceRefresh(sessionId)
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,39 @@
+export const ROOM_NAME = 'world'
+
+export const MAP_WIDTH = 1920
+export const MAP_HEIGHT = 1440
+
+export const PATCH_RATE_MS = 50
+export const MAX_CLIENTS = 500
+export const MAX_MESSAGES_PER_SECOND = 60
+export const RECONNECT_SECONDS = 15
+
+export const MOVE_REFILL_PER_SECOND = 260
+export const MOVE_BUDGET_CAP = 390
+export const VELOCITY_MAX_GAP_MS = 300
+export const VELOCITY_SMOOTHING = 0.5
+
+export const CHAT_MAX_LENGTH = 200
+export const CHAT_LIMIT_COUNT = 5
+export const CHAT_LIMIT_WINDOW_MS = 5000
+
+export const PRESENCE_REFRESH_MIN_INTERVAL_MS = 500
+export const API_TIMEOUT_MS = 3000
+
+export const MSG_MOVE = 'move'
+export const MSG_CORRECTION = 'correction'
+export const MSG_CHAT = 'chat'
+export const MSG_CHAT_REJECTED = 'chat-rejected'
+export const MSG_PRESENCE_REFRESH = 'presence-refresh'
+export const MSG_EXPRESSION = 'expression'
+
+export const EXPRESSIONS = ['default', 'frown', 'x', 'cry', 'smile', 'angry', 'blank'] as const
+export type Expression = (typeof EXPRESSIONS)[number]
+
+export const REJECT_UNAUTHENTICATED = 'unauthenticated'
+export const REJECT_ORIGIN = 'origin-not-allowed'
+export const REJECT_NO_PROFILE = 'profile-required'
+export const REJECT_DUPLICATE = 'already-connected'
+export const REJECT_API_UNAVAILABLE = 'api-unavailable'
+export const USER_LOCK_TTL_SECONDS = 60
+export const USER_LOCK_RENEW_MS = 20000

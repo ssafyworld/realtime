@@ -1,0 +1,48 @@
+import { API_TIMEOUT_MS } from '../constants.ts'
+
+export type Presence = {
+  id: number
+  nickname: string | null
+  avatar_colors: string[] | null
+  studying: boolean
+}
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message)
+  }
+}
+
+export interface ApiClient {
+  fetchMe(cookie: string): Promise<{ id: number }>
+  fetchPresence(userId: number): Promise<Presence>
+}
+
+async function request<T>(url: string, headers: Record<string, string>): Promise<T> {
+  let response: Response
+  try {
+    response = await fetch(url, { headers, signal: AbortSignal.timeout(API_TIMEOUT_MS) })
+  } catch (error) {
+    throw new ApiError(0, `api 요청 실패: ${(error as Error).message}`)
+  }
+  if (!response.ok) throw new ApiError(response.status, `api 응답 ${response.status}`)
+  return (await response.json()) as T
+}
+
+export function createApiClient(baseUrl: string, serviceToken: string): ApiClient {
+  return {
+    fetchMe: async (cookie) => {
+      const me = await request<{ id: unknown }>(`${baseUrl}/api/auth/me/`, { cookie, accept: 'application/json' })
+      if (typeof me.id !== 'number' || !Number.isInteger(me.id)) throw new ApiError(0, 'api 응답 형식이 올바르지 않습니다')
+      return { id: me.id }
+    },
+    fetchPresence: (userId) =>
+      request<Presence>(`${baseUrl}/api/internal/users/${userId}/presence/`, {
+        authorization: `Bearer ${serviceToken}`,
+        accept: 'application/json',
+      }),
+  }
+}
