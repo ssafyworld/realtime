@@ -14,12 +14,14 @@ const config = loadConfig()
 const redis = new Redis(config.redisUrl)
 redis.on('error', (error) => console.error('redis 연결 오류', error.message))
 
+const chatFilter = config.badwordApiUrl
+  ? createBadwordFilter(config.badwordApiUrl, config.badwordBlockThreshold)
+  : passThroughFilter
+
 const server = createServer({
   api: createApiClient(config.apiBaseUrl, config.serviceToken),
   chatHistory: createRedisChatHistory(redis),
-  chatFilter: config.badwordApiUrl
-    ? createBadwordFilter(config.badwordApiUrl, config.badwordBlockThreshold)
-    : passThroughFilter,
+  chatFilter,
   channelLock: createRedisChannelLock(redis, CHANNEL_LOCK_TTL_SECONDS),
   allowedOrigins: config.allowedOrigins,
   spawn: { x: config.spawnX, y: config.spawnY },
@@ -33,3 +35,6 @@ server.onShutdown(() => {
 
 await server.listen(config.port)
 console.log(`realtime listening on :${config.port}`)
+
+// 서버 시작을 막지 않고 백그라운드로 모델 서버를 데운다.
+void chatFilter.warmup?.().then((ok) => ok && console.log('욕설 점수 API 워밍업 완료'))

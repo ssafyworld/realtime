@@ -50,3 +50,33 @@ describe('createBadwordFilter', () => {
     expect(await createBadwordFilter(bad, 0.95).isBlocked('x')).toBe(false)
   })
 })
+
+describe('warmup', () => {
+  it('서로 다른 문장을 동시에 parallel개 보내고 성공하면 true를 준다', async () => {
+    const texts: string[] = []
+    const url = await serve((body, respond) => {
+      texts.push(JSON.parse(body).text)
+      respond(200, { score: 0.1, cached: false })
+    })
+    const filter = createBadwordFilter(url, 0.95, 200, { parallel: 6, attempts: 2, retryDelayMs: 10 })
+    expect(await filter.warmup!()).toBe(true)
+    expect(texts).toHaveLength(6)
+    expect(new Set(texts).size).toBe(6)
+  })
+
+  it('처음엔 실패해도 재시도해서 성공하면 true를 준다', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    let calls = 0
+    const url = await serve((_body, respond) => (++calls <= 3 ? respond(503, { detail: 'booting' }) : respond(200, { score: 0.1, cached: false })))
+    const filter = createBadwordFilter(url, 0.95, 200, { parallel: 3, attempts: 3, retryDelayMs: 10 })
+    expect(await filter.warmup!()).toBe(true)
+    expect(calls).toBe(6)
+  })
+
+  it('끝내 실패하면 false를 주고 던지지 않는다', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const url = await serve((_body, respond) => respond(503, { detail: 'down' }))
+    const filter = createBadwordFilter(url, 0.95, 200, { parallel: 2, attempts: 2, retryDelayMs: 10 })
+    expect(await filter.warmup!()).toBe(false)
+  })
+})
