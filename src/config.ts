@@ -1,4 +1,4 @@
-import { MAP_HEIGHT, MAP_WIDTH } from './constants.ts'
+import { BADWORD_THRESHOLD_DEFAULT, MAP_HEIGHT, MAP_WIDTH } from './constants.ts'
 
 function required(name: string): string {
   const value = process.env[name]
@@ -16,6 +16,8 @@ export type Config = {
   redisUrl: string
   serviceToken: string
   allowedOrigins: string[]
+  badwordApiUrl: string | null
+  badwordThreshold: number
   spawnX: number
   spawnY: number
 }
@@ -38,6 +40,8 @@ export function loadConfig(): Config {
       .split(',')
       .map((origin) => origin.trim())
       .filter(Boolean),
+    badwordApiUrl: optional('BADWORD_API_URL', '').replace(/\/+$/, '') || null,
+    badwordThreshold: numeric('BADWORD_THRESHOLD', String(BADWORD_THRESHOLD_DEFAULT), 0, 1),
     spawnX: numeric('SPAWN_X', '840', 0, MAP_WIDTH),
     spawnY: numeric('SPAWN_Y', '840', 0, MAP_HEIGHT),
   }
