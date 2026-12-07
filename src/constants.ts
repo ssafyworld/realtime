@@ -17,6 +17,16 @@ export const CHAT_MAX_LENGTH = 200
 export const CHAT_LIMIT_COUNT = 5
 export const CHAT_LIMIT_WINDOW_MS = 5000
 
+const MINUTE_MS = 60_000
+export const GAME_TIME_PHASES = [
+  { name: 'sunrise', ms: 5 * MINUTE_MS },
+  { name: 'day', ms: 50 * MINUTE_MS },
+  { name: 'sunset', ms: 5 * MINUTE_MS },
+  { name: 'night', ms: 30 * MINUTE_MS },
+] as const
+export type GameTimePhase = (typeof GAME_TIME_PHASES)[number]['name']
+export const GAME_TIME_CYCLE_MS = GAME_TIME_PHASES.reduce((sum, phase) => sum + phase.ms, 0)
+
 export const PRESENCE_REFRESH_MIN_INTERVAL_MS = 500
 export const API_TIMEOUT_MS = 3000
 
@@ -26,6 +36,7 @@ export const MSG_CHAT = 'chat'
 export const MSG_CHAT_REJECTED = 'chat-rejected'
 export const MSG_PRESENCE_REFRESH = 'presence-refresh'
 export const MSG_EXPRESSION = 'expression'
+export const MSG_SERVER_TIME = 'server-time'
 
 export const EXPRESSIONS = ['default', 'frown', 'x', 'cry', 'smile', 'angry', 'blank'] as const
 export type Expression = (typeof EXPRESSIONS)[number]

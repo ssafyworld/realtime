@@ -4,7 +4,8 @@ import { boot, type ColyseusTestServer } from '@colyseus/testing'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
 import { ApiError, type ApiClient, type Presence } from '../src/api/apiClient.ts'
-import { CHAT_LIMIT_COUNT, MOVE_BUDGET_CAP, ROOM_NAME } from '../src/constants.ts'
+import { CHAT_LIMIT_COUNT, MOVE_BUDGET_CAP, MSG_SERVER_TIME, ROOM_NAME } from '../src/constants.ts'
+import { phaseAt } from '../src/gameTime/gameTime.ts'
 import { createServer } from '../src/server.ts'
 
 const ORIGIN = 'http://localhost:5173'
@@ -109,6 +110,48 @@ function worldOf(room: { state: any }) {
 function dropConnection(room: { connection: { close: (code?: number) => void; isOpen: boolean } }) {
   room.connection.close(3000)
 }
+
+describe('게임 시간', () => {
+  it('입장하면 현재 단계가 상태에 실린다', async () => {
+    seed(1)
+    const before = phaseAt(Date.now())
+    const room = track(await login(1).joinOrCreate(ROOM_NAME))
+    await waitFor(() => Boolean(room.state.timePhase))
+    const after = phaseAt(Date.now())
+    const candidates = [before, after]
+    expect(candidates.map((c) => c.phase)).toContain(room.state.timePhase)
+    const matched = candidates.find((c) => c.phase === room.state.timePhase)!
+    expect(room.state.timePhaseStartedAt).toBe(matched.startedAt)
+    expect(room.state.timePhaseEndsAt).toBe(matched.endsAt)
+  })
+
+  it('입장하면 서버 현재 시각을 받는다', async () => {
+    seed(1)
+    const room = await login(1).joinOrCreate(ROOM_NAME)
+    track(room)
+    let received: { now: number } | undefined
+    room.onMessage(MSG_SERVER_TIME, (message: { now: number }) => {
+      received = message
+    })
+    const requestedAt = Date.now()
+    await waitFor(() => received !== undefined)
+    expect(Math.abs(received!.now - requestedAt)).toBeLessThan(3000)
+  })
+
+  it('서로 다른 방도 같은 단계와 경계를 본다', async () => {
+    seed(1)
+    seed(2)
+    const roomA = await matchMaker.createRoom(ROOM_NAME, {})
+    const roomB = await matchMaker.createRoom(ROOM_NAME, {})
+    expect(roomA.roomId).not.toBe(roomB.roomId)
+    const first = track(await login(1).joinById(roomA.roomId))
+    const second = track(await login(2).joinById(roomB.roomId))
+    await waitFor(() => Boolean(first.state.timePhase) && Boolean(second.state.timePhase))
+    expect(second.state.timePhase).toBe(first.state.timePhase)
+    expect(second.state.timePhaseStartedAt).toBe(first.state.timePhaseStartedAt)
+    expect(second.state.timePhaseEndsAt).toBe(first.state.timePhaseEndsAt)
+  })
+})
 
 describe('접속과 인증', () => {
   it('인증된 사용자는 스폰 위치에 나타난다', async () => {
