@@ -1,10 +1,17 @@
 import { API_TIMEOUT_MS } from '../constants.ts'
 
+export type Equipment = {
+  hat: string | null
+  glasses: string | null
+  top: string | null
+}
+
 export type Presence = {
   id: number
   nickname: string | null
   avatar_colors: string[] | null
   expression: string
+  equipment: Equipment
   studying: boolean
   study_started_at: number | null
 }

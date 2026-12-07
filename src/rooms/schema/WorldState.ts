@@ -13,6 +13,9 @@ export const PlayerState = schema(
     studying: t.boolean(),
     studyStartedAt: t.number(),
     expression: t.string(),
+    hat: t.string(),
+    glasses: t.string(),
+    top: t.string(),
   },
   'PlayerState',
 )

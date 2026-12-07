@@ -72,6 +72,7 @@ function seed(id: number, overrides: Partial<Presence> = {}) {
     nickname: `user${id}`,
     avatar_colors: ['#111111', '#222222', '#333333', '#444444'],
     expression: 'default',
+    equipment: { hat: null, glasses: null, top: null },
     studying: false,
     study_started_at: null,
     ...overrides,
@@ -234,7 +235,7 @@ describe('접속과 인증', () => {
     await waitFor(() => worldOf(room).size === 1)
     const me = worldOf(room).get(room.sessionId)
     const serialized = JSON.stringify(me.toJSON())
-    expect(Object.keys(me.toJSON()).sort()).toEqual(['colors', 'expression', 'facing', 'moving', 'nickname', 'studyStartedAt', 'studying', 'vx', 'vy', 'x', 'y'])
+    expect(Object.keys(me.toJSON()).sort()).toEqual(['colors', 'expression', 'facing', 'glasses', 'hat', 'moving', 'nickname', 'studyStartedAt', 'studying', 'top', 'vx', 'vy', 'x', 'y'])
     expect(serialized).not.toContain('userId')
   })
 
@@ -546,6 +547,28 @@ describe('표정', () => {
     a.send('presence-refresh')
     await waitFor(() => worldOf(b).get(a.sessionId)?.expression === 'cry')
     expect(worldOf(b).get(b.sessionId).expression).toBe('default')
+  })
+})
+
+describe('착용 아이템', () => {
+  it('착용한 아이템으로 입장하고 빈 칸은 빈 문자열이다', async () => {
+    seed(1, { equipment: { hat: 'crown', glasses: null, top: 'hoodie' } })
+    const a = track(await login(1).joinOrCreate(ROOM_NAME))
+    await waitFor(() => worldOf(a).size === 1)
+    const me = worldOf(a).get(a.sessionId)
+    expect([me.hat, me.glasses, me.top]).toEqual(['crown', '', 'hoodie'])
+  })
+
+  it('presence-refresh를 받으면 갈아입은 아이템이 다른 사람에게도 보인다', async () => {
+    seed(1, { equipment: { hat: 'crown', glasses: null, top: null } })
+    seed(2)
+    const a = track(await login(1).joinOrCreate(ROOM_NAME))
+    const b = track(await login(2).joinOrCreate(ROOM_NAME))
+    await waitFor(() => worldOf(b).size === 2)
+    seed(1, { equipment: { hat: null, glasses: 'goggles', top: null } })
+    a.send('presence-refresh')
+    await waitFor(() => worldOf(b).get(a.sessionId)?.glasses === 'goggles')
+    expect(worldOf(b).get(a.sessionId).hat).toBe('')
   })
 })
 
