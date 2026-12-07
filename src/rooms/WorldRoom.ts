@@ -53,6 +53,7 @@ type AuthData = {
   nickname: string
   colors: string[] | null
   expression: string
+  equipment: Presence['equipment']
   studying: boolean
   studyStartedAt: number
 }
@@ -81,6 +82,12 @@ function toMeError(error: unknown): ServerError {
 function toUnavailableError(error: unknown): ServerError {
   console.error('api 호출 실패', error)
   return new ServerError(503, REJECT_API_UNAVAILABLE)
+}
+
+function wear(player: PlayerState, equipment: Presence['equipment']) {
+  player.hat = equipment.hat ?? ''
+  player.glasses = equipment.glasses ?? ''
+  player.top = equipment.top ?? ''
 }
 
 export function createWorldRoom(deps: WorldRoomDeps) {
@@ -121,6 +128,7 @@ export function createWorldRoom(deps: WorldRoomDeps) {
         nickname: presence.nickname,
         colors: presence.avatar_colors,
         expression: toExpression(presence.expression),
+        equipment: presence.equipment,
         studying: presence.studying,
         studyStartedAt: presence.study_started_at ?? 0,
       }
@@ -156,6 +164,7 @@ export function createWorldRoom(deps: WorldRoomDeps) {
       player.studying = auth.studying
       player.studyStartedAt = auth.studyStartedAt
       player.expression = auth.expression
+      wear(player, auth.equipment)
       this.state.players.set(client.sessionId, player)
 
       this.sessions.set(client.sessionId, {
@@ -357,6 +366,7 @@ export function createWorldRoom(deps: WorldRoomDeps) {
         if (presence.nickname) player.nickname = presence.nickname
         if (presence.avatar_colors) player.colors = colorsOf(presence.avatar_colors)
         player.expression = toExpression(presence.expression)
+        wear(player, presence.equipment)
         player.studying = presence.studying
         player.studyStartedAt = presence.study_started_at ?? 0
       } catch {
