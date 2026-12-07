@@ -42,6 +42,7 @@ export const MSG_CHAT_REJECTED = 'chat-rejected'
 export const MSG_CHAT_HISTORY = 'chat-history'
 export const MSG_PRESENCE_REFRESH = 'presence-refresh'
 export const MSG_SERVER_TIME = 'server-time'
+export const MSG_STUDY_SYNC = 'study-sync'
 
 export const EXPRESSIONS = ['default', 'frown', 'x', 'cry', 'smile', 'angry', 'blank'] as const
 export type Expression = (typeof EXPRESSIONS)[number]

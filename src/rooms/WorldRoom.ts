@@ -21,6 +21,7 @@ import {
   MSG_MOVE,
   MSG_PRESENCE_REFRESH,
   MSG_SERVER_TIME,
+  MSG_STUDY_SYNC,
   PATCH_RATE_MS,
   PRESENCE_REFRESH_MIN_INTERVAL_MS,
   RECONNECT_SECONDS,
@@ -93,6 +94,21 @@ function wear(player: PlayerState, equipment: Presence['equipment']) {
 }
 
 export function createWorldRoom(deps: WorldRoomDeps) {
+  const pendingStops = new Map<number, Promise<void>>()
+
+  function stopStudy(userId: number) {
+    const stop: Promise<void> = deps.api
+      .stopStudy(userId)
+      .then(
+        () => undefined,
+        (error) => console.error('공부 자동 종료 실패', userId, error),
+      )
+      .finally(() => {
+        if (pendingStops.get(userId) === stop) pendingStops.delete(userId)
+      })
+    pendingStops.set(userId, stop)
+  }
+
   return class WorldRoom extends Room<{ state: WorldState }> {
     maxClients = MAX_CLIENTS
     patchRate = PATCH_RATE_MS
@@ -181,11 +197,13 @@ export function createWorldRoom(deps: WorldRoomDeps) {
       })
       client.send(MSG_SERVER_TIME, { now: Date.now() })
       void this.sendChatHistory(client)
+      void this.syncStudy(client)
     }
 
     onReconnect(client: Client) {
       client.send(MSG_SERVER_TIME, { now: Date.now() })
       void this.sendChatHistory(client)
+      void this.syncStudy(client)
     }
 
     async onDrop(client: Client) {
@@ -195,6 +213,7 @@ export function createWorldRoom(deps: WorldRoomDeps) {
       if (!session) return
       const holder = { roomId: this.roomId, sessionId: client.sessionId, dropped: true }
       session.reconnection = this.allowReconnection(client, RECONNECT_SECONDS)
+      stopStudy(session.userId)
       await this.userLock.setDropped(session.userId, holder).catch(() => undefined)
       try {
         await session.reconnection
@@ -225,6 +244,14 @@ export function createWorldRoom(deps: WorldRoomDeps) {
       if (!session?.reconnection) return
       session.reconnection.reject()
       await this.userLock.release(session.userId, sessionId)
+    }
+
+    private async syncStudy(client: Client) {
+      const session = this.sessions.get(client.sessionId)
+      if (!session) return
+      await pendingStops.get(session.userId)
+      client.send(MSG_STUDY_SYNC)
+      this.requestPresenceRefresh(client.sessionId)
     }
 
     private syncGameTime() {

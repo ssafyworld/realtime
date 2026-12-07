@@ -28,12 +28,13 @@ export class ApiError extends Error {
 export interface ApiClient {
   fetchMe(cookie: string): Promise<{ id: number }>
   fetchPresence(userId: number): Promise<Presence>
+  stopStudy(userId: number): Promise<{ stopped: boolean }>
 }
 
-async function request<T>(url: string, headers: Record<string, string>): Promise<T> {
+async function request<T>(url: string, headers: Record<string, string>, method = 'GET'): Promise<T> {
   let response: Response
   try {
-    response = await fetch(url, { headers, signal: AbortSignal.timeout(API_TIMEOUT_MS) })
+    response = await fetch(url, { method, headers, signal: AbortSignal.timeout(API_TIMEOUT_MS) })
   } catch (error) {
     throw new ApiError(0, `api 요청 실패: ${(error as Error).message}`)
   }
@@ -42,6 +43,10 @@ async function request<T>(url: string, headers: Record<string, string>): Promise
 }
 
 export function createApiClient(baseUrl: string, serviceToken: string): ApiClient {
+  const serviceHeaders = {
+    authorization: `Bearer ${serviceToken}`,
+    accept: 'application/json',
+  }
   return {
     fetchMe: async (cookie) => {
       const me = await request<{ id: unknown }>(`${baseUrl}/api/auth/me/`, { cookie, accept: 'application/json' })
@@ -49,9 +54,8 @@ export function createApiClient(baseUrl: string, serviceToken: string): ApiClien
       return { id: me.id }
     },
     fetchPresence: (userId) =>
-      request<Presence>(`${baseUrl}/api/internal/users/${userId}/presence/`, {
-        authorization: `Bearer ${serviceToken}`,
-        accept: 'application/json',
-      }),
+      request<Presence>(`${baseUrl}/api/internal/users/${userId}/presence/`, serviceHeaders),
+    stopStudy: (userId) =>
+      request<{ stopped: boolean }>(`${baseUrl}/api/internal/users/${userId}/study/stop/`, serviceHeaders, 'POST'),
   }
 }
