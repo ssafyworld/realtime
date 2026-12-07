@@ -19,7 +19,7 @@ SSAFY WORLD 실시간 서버. Colyseus(WebSocket)로 접속, 이동 동기화, �
 | `REDIS_URL` | Redis 주소 |
 | `REALTIME_SERVICE_TOKEN` | `api/`의 `REALTIME_SERVICE_TOKEN`과 같은 값 (필수, `.env.example`은 비어 있으니 직접 채운다) |
 | `ALLOWED_ORIGINS` | 접속을 허용할 Origin, 쉼표로 구분 (필수) |
-| `BADWORD_API_URL` | 비속어 점수 API 주소(`infra/`의 `badword`, 보통 `http://localhost:8001`). 비우면 필터를 끈다 |
+| `BADWORD_API_URL` | 비속어 점수 API 주소(`badword-detector`를 직접 실행, 보통 `http://localhost:8001`. 실행 방법은 그 저장소 README). 비우면 필터를 끈다 |
 | `BADWORD_BLOCK_THRESHOLD` | 이 점수 이상이면 채팅을 막는다 (기본 0.95) |
 | `SPAWN_X`, `SPAWN_Y` | 접속 시 시작 위치 |
 
