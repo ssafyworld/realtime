@@ -19,6 +19,8 @@ SSAFY WORLD 실시간 서버. Colyseus(WebSocket)로 접속, 이동 동기화, �
 | `REDIS_URL` | Redis 주소 |
 | `REALTIME_SERVICE_TOKEN` | `api/`의 `REALTIME_SERVICE_TOKEN`과 같은 값 (필수, `.env.example`은 비어 있으니 직접 채운다) |
 | `ALLOWED_ORIGINS` | 접속을 허용할 Origin, 쉼표로 구분 (필수) |
+| `BADWORD_API_URL` | 비속어 점수 API 주소(`infra/`의 `badword`, 보통 `http://localhost:8001`). 비우면 필터를 끈다 |
+| `BADWORD_BLOCK_THRESHOLD` | 이 점수 이상이면 채팅을 막는다 (기본 0.95) |
 | `SPAWN_X`, `SPAWN_Y` | 접속 시 시작 위치 |
 
 ## 명령
@@ -35,4 +37,5 @@ SSAFY WORLD 실시간 서버. Colyseus(WebSocket)로 접속, 이동 동기화, �
 - 옛 세션이 끊겨 재접속을 기다리는 중이면, 새 접속이 그 자리를 밀어내고 들어온다. 옛 토큰은 무효가 된다.
 - 이동: 클라이언트가 보낸 위치를 이동 예산(속도)으로 검사한다. 어긋나면 `correction`으로 되돌린다. 벽 검사는 아직 없다.
 - 채팅: 방(채널)마다 따로 오간다. 방은 만들어질 때 비어 있는 가장 낮은 채널 번호를 Redis(`world:channel:<번호>`, 60초 만료·20초 갱신)에서 가져간다. 채널마다 최근 50개를 Redis(`world:chat-history:<번호>`)에 두고 입장·재접속 때 `chat-history`로 보낸다. 저장에 성공한 메시지만 순서대로 전달하고, 저장은 한 번에 하나씩 하며, 차례가 온 뒤 3초 안에 저장하지 못하면 보낸 사람에게 `unavailable`을 준다. 200자(코드 포인트 기준), 5초에 5개. 제어 문자·보이지 않는 서식 문자(제로폭, 방향 조작)는 지운다.
+- 비속어 필터: `BADWORD_API_URL`이 있으면 메시지마다 점수 API를 호출한다. 점수가 임계값 이상이면 저장·전달하지 않고 보낸 사람에게 `chat-rejected`(`filtered`)를 준다. 점수 호출은 받는 즉시 병렬로 시작하고 전달 순서만 지킨다. 200ms 안에 점수를 못 받거나 오류가 나면 통과시킨다.
 - 끊김: 15초 안에 같은 토큰으로 재접속하면 자리를 유지한다.
