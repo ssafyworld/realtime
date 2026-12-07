@@ -2,12 +2,16 @@ import { Server, type MatchMakerDriver, type Presence } from '@colyseus/core'
 import { WebSocketTransport } from '@colyseus/ws-transport'
 
 import type { ApiClient } from './api/apiClient.ts'
+import type { ChatHistory } from './chat/chatHistory.ts'
+import type { ChannelLock } from './rooms/channelLock.ts'
 import { ROOM_NAME } from './constants.ts'
 import { isAllowedOrigin } from './origin.ts'
 import { createWorldRoom } from './rooms/WorldRoom.ts'
 
 export type ServerDeps = {
   api: ApiClient
+  chatHistory: ChatHistory
+  channelLock: ChannelLock
   allowedOrigins: readonly string[]
   spawn: { x: number; y: number }
   presence?: Presence
@@ -31,6 +35,15 @@ export function createServer(deps: ServerDeps): Server {
     gracefullyShutdown: deps.gracefullyShutdown,
   })
 
-  server.define(ROOM_NAME, createWorldRoom({ api: deps.api, spawn: deps.spawn, allowedOrigins: deps.allowedOrigins }))
+  server.define(
+    ROOM_NAME,
+    createWorldRoom({
+      api: deps.api,
+      chatHistory: deps.chatHistory,
+      channelLock: deps.channelLock,
+      spawn: deps.spawn,
+      allowedOrigins: deps.allowedOrigins,
+    }),
+  )
   return server
 }

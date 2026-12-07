@@ -4,6 +4,8 @@ import { boot, type ColyseusTestServer } from '@colyseus/testing'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
 import { ApiError, type ApiClient, type Presence } from '../src/api/apiClient.ts'
+import type { ChatEntry, ChatHistory } from '../src/chat/chatHistory.ts'
+import type { ChannelLock } from '../src/rooms/channelLock.ts'
 import { CHAT_LIMIT_COUNT, MOVE_BUDGET_CAP, MSG_SERVER_TIME, ROOM_NAME } from '../src/constants.ts'
 import { phaseAt } from '../src/gameTime/gameTime.ts'
 import { createServer } from '../src/server.ts'
@@ -27,6 +29,40 @@ const fakeApi: ApiClient = {
     const presence = presences.get(userId)
     if (!presence) throw new ApiError(404, 'not found')
     return presence
+  },
+}
+
+const saved: ChatEntry[] = []
+let appendBehavior: (entry: ChatEntry) => Promise<void> = async () => undefined
+let recentFailure = false
+
+const channelOf = new Map<string, number>()
+const channels = new Map<number, string>()
+
+const fakeHistory: ChatHistory = {
+  async append(channel, entry) {
+    await appendBehavior(entry)
+    channelOf.set(entry.id, channel)
+    saved.push(entry)
+  },
+  async recent(channel) {
+    if (recentFailure) throw new Error('down')
+    return saved.filter((entry) => (channelOf.get(entry.id) ?? 1) === channel)
+  },
+}
+
+const fakeChannelLock: ChannelLock = {
+  async claim(owner) {
+    let channel = 1
+    while (channels.has(channel)) channel++
+    channels.set(channel, owner)
+    return channel
+  },
+  async renew() {
+    return true
+  },
+  async release(channel, owner) {
+    if (channels.get(channel) === owner) channels.delete(channel)
   },
 }
 
@@ -82,7 +118,14 @@ function track<T extends { leave: (consented?: boolean) => Promise<number> }>(ro
 
 beforeAll(async () => {
   server = await boot(
-    createServer({ api: fakeApi, allowedOrigins: [ORIGIN], spawn: SPAWN, gracefullyShutdown: false }),
+    createServer({
+      api: fakeApi,
+      chatHistory: fakeHistory,
+      channelLock: fakeChannelLock,
+      allowedOrigins: [ORIGIN],
+      spawn: SPAWN,
+      gracefullyShutdown: false,
+    }),
   )
 })
 
@@ -98,10 +141,14 @@ afterEach(async () => {
   }
   for (;;) {
     const listings = await matchMaker.query({ name: ROOM_NAME })
-    if (listings.every((listing) => listing.clients === 0)) break
+    if (listings.length === 0 && channels.size === 0) break
     await new Promise((resolve) => setTimeout(resolve, 20))
   }
   presences.clear()
+  saved.length = 0
+  channelOf.clear()
+  appendBehavior = async () => undefined
+  recentFailure = false
 })
 
 function worldOf(room: { state: any }) {
@@ -332,6 +379,138 @@ describe('채팅', () => {
     a.send('chat', { text: 'a'.repeat(201) })
     await waitFor(() => rejected.length === 1)
     expect(rejected[0]).toEqual({ reason: 'too-long' })
+  })
+})
+
+describe('채팅 내역', () => {
+  const entry = (id: string): ChatEntry => ({ id, sessionId: 's', nickname: 'n', text: id, at: 1 })
+
+  async function joinListening(uid: number) {
+    const room = track(await login(uid).joinOrCreate(ROOM_NAME))
+    const histories: ChatEntry[][] = []
+    const received: ChatEntry[] = []
+    const rejected: unknown[] = []
+    room.onMessage('chat-history', (message: { messages: ChatEntry[] }) => histories.push(message.messages))
+    room.onMessage('chat', (message: ChatEntry) => received.push(message))
+    room.onMessage('chat-rejected', (message) => rejected.push(message))
+    await waitFor(() => histories.length === 1)
+    return { room, histories, received, rejected }
+  }
+
+  it('입장하면 저장된 내역을 받는다', async () => {
+    seed(1)
+    saved.push(entry('a'), entry('b'))
+    const { histories } = await joinListening(1)
+    expect(histories[0]!.map((m) => m.id)).toEqual(['a', 'b'])
+  })
+
+  it('내역 조회에 실패해도 입장하고 빈 내역을 받는다', async () => {
+    seed(1)
+    recentFailure = true
+    const { histories } = await joinListening(1)
+    expect(histories[0]).toEqual([])
+  })
+
+  it('저장이 끝난 뒤에 전달하고 id가 같다', async () => {
+    seed(1)
+    const { room, received } = await joinListening(1)
+    let release = () => {}
+    appendBehavior = () => new Promise<void>((resolve) => (release = resolve))
+    room.send('chat', { text: 'hi' })
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    expect(received).toHaveLength(0)
+    release()
+    await waitFor(() => received.length === 1)
+    expect(received[0]!.id).toBe(saved[0]!.id)
+  })
+
+  it('앞 메시지 저장이 느려도 순서가 유지된다', async () => {
+    seed(1)
+    const { room, received } = await joinListening(1)
+    appendBehavior = (m) => new Promise((resolve) => setTimeout(resolve, m.text === 'first' ? 200 : 0))
+    room.send('chat', { text: 'first' })
+    room.send('chat', { text: 'second' })
+    await waitFor(() => received.length === 2)
+    expect(received.map((m) => m.text)).toEqual(['first', 'second'])
+    expect(saved.map((m) => m.text)).toEqual(['first', 'second'])
+  })
+
+  it('저장에 실패하면 보낸 사람에게만 unavailable을 주고 다음 메시지는 전달한다', async () => {
+    seed(1)
+    const { room, received, rejected } = await joinListening(1)
+    appendBehavior = async (m) => {
+      if (m.text === 'bad') throw new Error('down')
+    }
+    room.send('chat', { text: 'bad' })
+    room.send('chat', { text: 'good' })
+    await waitFor(() => received.length === 1)
+    expect(rejected).toEqual([{ reason: 'unavailable' }])
+    expect(received[0]!.text).toBe('good')
+  })
+
+  it('저장이 3초를 넘기면 unavailable을 준다', async () => {
+    seed(1)
+    const { room, received, rejected } = await joinListening(1)
+    appendBehavior = () => new Promise<void>(() => {})
+    room.send('chat', { text: 'hang' })
+    await waitFor(() => rejected.length === 1, 5000)
+    expect(received).toHaveLength(0)
+  }, 10000)
+
+  it('방마다 내역이 따로이고, 없어진 방의 채널 번호를 다시 쓴다', async () => {
+    seed(1)
+    seed(2)
+    const first = await login(1).create(ROOM_NAME)
+    const second = track(await login(2).create(ROOM_NAME))
+    const received: ChatEntry[] = []
+    first.onMessage('chat', (message: ChatEntry) => received.push(message))
+    first.send('chat', { text: 'only first' })
+    await waitFor(() => received.length === 1)
+    expect(channelOf.get(received[0]!.id)).toBe(1)
+    expect(await fakeHistory.recent(2)).toEqual([])
+    expect([...channels.keys()].sort()).toEqual([1, 2])
+
+    await first.leave()
+    await waitFor(() => !channels.has(1))
+    track(await login(1).create(ROOM_NAME))
+    expect([...channels.keys()].sort()).toEqual([1, 2])
+    expect(second.roomId).not.toBe(first.roomId)
+  })
+
+  it('저장 중에 다시 연결해도 unavailable을 받는다', async () => {
+    seed(1)
+    const sdk = login(1)
+    const a = await sdk.joinOrCreate(ROOM_NAME)
+    a.reconnection.enabled = false
+    let fail = () => {}
+    appendBehavior = () => new Promise<void>((_, reject) => (fail = () => reject(new Error('down'))))
+    a.send('chat', { text: 'hi' })
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    const token = a.reconnectionToken
+    dropConnection(a)
+
+    const back = track(await sdk.reconnect(token))
+    const rejected: unknown[] = []
+    back.onMessage('chat-rejected', (message) => rejected.push(message))
+    fail()
+    await waitFor(() => rejected.length === 1)
+    expect(rejected).toEqual([{ reason: 'unavailable' }])
+  })
+
+  it('토큰으로 다시 연결해도(새로고침) 내역을 받는다', async () => {
+    seed(1)
+    const sdk = login(1)
+    const a = await sdk.joinOrCreate(ROOM_NAME)
+    a.reconnection.enabled = false
+    const token = a.reconnectionToken
+    dropConnection(a)
+    saved.push(entry('missed'))
+
+    const back = track(await sdk.reconnect(token))
+    const histories: ChatEntry[][] = []
+    back.onMessage('chat-history', (message: { messages: ChatEntry[] }) => histories.push(message.messages))
+    await waitFor(() => histories.length >= 1)
+    expect(histories[0]!.map((m) => m.id)).toEqual(['missed'])
   })
 })
 
