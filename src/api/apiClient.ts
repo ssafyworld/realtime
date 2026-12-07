@@ -4,6 +4,7 @@ export type Presence = {
   id: number
   nickname: string | null
   avatar_colors: string[] | null
+  expression: string
   studying: boolean
   study_started_at: number | null
 }

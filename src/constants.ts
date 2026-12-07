@@ -35,7 +35,6 @@ export const MSG_CORRECTION = 'correction'
 export const MSG_CHAT = 'chat'
 export const MSG_CHAT_REJECTED = 'chat-rejected'
 export const MSG_PRESENCE_REFRESH = 'presence-refresh'
-export const MSG_EXPRESSION = 'expression'
 export const MSG_SERVER_TIME = 'server-time'
 
 export const EXPRESSIONS = ['default', 'frown', 'x', 'cry', 'smile', 'angry', 'blank'] as const
