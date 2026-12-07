@@ -24,30 +24,34 @@ afterEach(async () => {
 })
 
 describe('createBadwordFilter', () => {
-  it('점수가 임계값 이상이면 막고 미만이면 통과시킨다', async () => {
-    const url = await serve((body, respond) => respond(200, { score: JSON.parse(body).text === 'bad' ? 0.97 : 0.1, cached: false }))
-    const filter = createBadwordFilter(url, 0.95)
-    expect(await filter.isBlocked('bad')).toBe(true)
-    expect(await filter.isBlocked('good')).toBe(false)
+  it('임계값을 보내고 서버가 가린 문장을 돌려준다', async () => {
+    const requests: unknown[] = []
+    const url = await serve((body, respond) => {
+      requests.push(JSON.parse(body))
+      respond(200, { score: 0.99, masked: '** 뭐해' })
+    })
+    expect(await createBadwordFilter(url, 0.95).mask('욕설 뭐해')).toBe('** 뭐해')
+    expect(requests).toEqual([{ text: '욕설 뭐해', threshold: 0.95 }])
   })
 
-  it('모델 서버가 느리면 타임아웃 후 통과시킨다(fail-open)', async () => {
+  it('모델 서버가 느리면 타임아웃 후 원문을 준다(fail-open)', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined)
     const url = await serve(() => undefined)
     const start = Date.now()
-    expect(await createBadwordFilter(url, 0.95, 50).isBlocked('bad')).toBe(false)
+    expect(await createBadwordFilter(url, 0.95, 50).mask('원문')).toBe('원문')
     expect(Date.now() - start).toBeLessThan(500)
   })
 
-  it('5xx·형식 오류·연결 불가도 통과시킨다', async () => {
+  it('5xx·연결 불가·형식 오류·글자 수가 다른 응답이면 원문을 준다', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined)
     const url = await serve((_body, respond) => respond(503, { detail: 'down' }))
-    expect(await createBadwordFilter(url, 0.95).isBlocked('x')).toBe(false)
+    expect(await createBadwordFilter(url, 0.95).mask('원문')).toBe('원문')
     await new Promise<void>((resolve) => http!.close(() => resolve()))
     http = undefined
-    expect(await createBadwordFilter(url, 0.95).isBlocked('x')).toBe(false)
-    const bad = await serve((_body, respond) => respond(200, { score: 'high' }))
-    expect(await createBadwordFilter(bad, 0.95).isBlocked('x')).toBe(false)
+    expect(await createBadwordFilter(url, 0.95).mask('원문')).toBe('원문')
+    const bad = await serve((body, respond) => respond(200, { masked: JSON.parse(body).text === 'a' ? 1 : '*' }))
+    expect(await createBadwordFilter(bad, 0.95).mask('a')).toBe('a')
+    expect(await createBadwordFilter(bad, 0.95).mask('원문')).toBe('원문')
   })
 })
 
@@ -56,7 +60,7 @@ describe('warmup', () => {
     const texts: string[] = []
     const url = await serve((body, respond) => {
       texts.push(JSON.parse(body).text)
-      respond(200, { score: 0.1, cached: false })
+      respond(200, { masked: JSON.parse(body).text })
     })
     const filter = createBadwordFilter(url, 0.95, 200, { parallel: 6, attempts: 2, retryDelayMs: 10 })
     expect(await filter.warmup!()).toBe(true)
@@ -67,7 +71,7 @@ describe('warmup', () => {
   it('처음엔 실패해도 재시도해서 성공하면 true를 준다', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined)
     let calls = 0
-    const url = await serve((_body, respond) => (++calls <= 3 ? respond(503, { detail: 'booting' }) : respond(200, { score: 0.1, cached: false })))
+    const url = await serve((body, respond) => (++calls <= 3 ? respond(503, { detail: 'booting' }) : respond(200, { masked: JSON.parse(body).text })))
     const filter = createBadwordFilter(url, 0.95, 200, { parallel: 3, attempts: 3, retryDelayMs: 10 })
     expect(await filter.warmup!()).toBe(true)
     expect(calls).toBe(6)

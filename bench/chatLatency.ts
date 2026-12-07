@@ -28,8 +28,9 @@ const lock = { claim: async () => 1, renew: async () => true, release: async () 
 
 let delayMs = 0
 const stub = createHttp((req, res) => {
-  req.resume()
-  req.on('end', () => setTimeout(() => res.writeHead(200, { 'content-type': 'application/json' }).end('{"score":0.1,"cached":false}'), delayMs))
+  let body = ''
+  req.on('data', (chunk) => (body += chunk))
+  req.on('end', () => setTimeout(() => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ masked: JSON.parse(body).text })), delayMs))
 })
 await new Promise<void>((r) => stub.listen(0, '127.0.0.1', r))
 const stubUrl = `http://127.0.0.1:${(stub.address() as AddressInfo).port}`
@@ -37,7 +38,7 @@ const stubUrl = `http://127.0.0.1:${(stub.address() as AddressInfo).port}`
 // 룸 큐 안에서 모델 호출을 순차로 기다리는 설계를 흉내 내는 비교용 래퍼
 function serialized(inner: ChatFilter): ChatFilter {
   let tail: Promise<unknown> = Promise.resolve()
-  return { isBlocked: (t) => (tail = tail.then(() => inner.isBlocked(t))) as Promise<boolean> }
+  return { mask: (t) => (tail = tail.then(() => inner.mask(t))) as Promise<string> }
 }
 
 const pct = (a: number[], p: number) => a[Math.min(a.length - 1, Math.floor((a.length * p) / 100))]!.toFixed(1)

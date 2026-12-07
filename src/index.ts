@@ -15,7 +15,7 @@ const redis = new Redis(config.redisUrl)
 redis.on('error', (error) => console.error('redis 연결 오류', error.message))
 
 const chatFilter = config.badwordApiUrl
-  ? createBadwordFilter(config.badwordApiUrl, config.badwordBlockThreshold)
+  ? createBadwordFilter(config.badwordApiUrl, config.badwordThreshold)
   : passThroughFilter
 
 const server = createServer({

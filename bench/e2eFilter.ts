@@ -38,13 +38,9 @@ const mk = (uid: number) => new ColyseusSDK(ENDPOINT, { headers: { origin: ORIGI
 const watcher = await mk(1)
 const [a, b] = await Promise.all([mk(2), mk(3)])
 
-const delivered = new Map<string, number>()
-const rejected = new Map<string, string>()
-const sentAt = new Map<string, number>()
-let lastSent = ''
+const delivered: Array<{ text: string; at: number }> = []
 watcher.onMessage('chat-history', () => undefined)
-watcher.onMessage('chat', (m: { text: string }) => delivered.set(m.text, performance.now() - (sentAt.get(m.text) ?? 0)))
-for (const c of [a, b]) c.onMessage('chat-rejected', (m: { reason: string }) => rejected.set(lastSent, m.reason))
+watcher.onMessage('chat', (m: { text: string }) => delivered.push({ text: m.text, at: performance.now() }))
 a.onMessage('chat-history', () => undefined)
 b.onMessage('chat-history', () => undefined)
 
@@ -55,25 +51,23 @@ const cases: Array<[string, string]> = [
   ['오탐방지(시발점)', `시발점에서 만나요 ${tag}`],
   ['정상', `ㅋㅋㅋ 수고했어요 ${tag}`],
   ['욕설', `ㅅㅂ 진짜 존나 짜증나네 ${tag}`],
+  ['띄어 쓴 욕설', `아 씨 발 렉 걸려 ${tag}`],
   ['경계(시발역)', `지하철 시발역이라 앉아서 감 ${tag}`],
 ]
 await new Promise((r) => setTimeout(r, 300))
-for (const [i, [, text]] of cases.entries()) {
-  lastSent = text
-  sentAt.set(text, performance.now())
+console.log('종류 | 보낸 문장 -> 받은 문장 (지연)')
+for (const [i, [kind, text]] of cases.entries()) {
+  const before = delivered.length
+  const sentAt = performance.now()
   ;(i % 2 === 0 ? a : b).send('chat', { text })
   await new Promise((r) => setTimeout(r, 600))
+  const got = delivered[before]
+  const clean = (v: string) => v.replace(` ${tag}`, '')
+  console.log(`${kind} | ${clean(text)} -> ${got ? `${clean(got.text)} (${(got.at - sentAt).toFixed(0)}ms)` : '무응답'}`)
 }
-
 const stored = (await redis.lrange('world:chat-history:1', 0, -1)).filter((x) => x.includes(tag))
-console.log('종류                  결과          지연   내용')
-for (const [kind, text] of cases) {
-  const result = delivered.has(text) ? '전달됨' : rejected.has(text) ? `차단(${rejected.get(text)})` : '무응답'
-  const ms = delivered.get(text)
-  console.log(`${kind.padEnd(18)}  ${result.padEnd(14)} ${ms !== undefined ? ms.toFixed(0).padStart(4) + 'ms' : '   - '}  ${text.replace(' ' + tag, '')}`)
-}
 console.log(`Redis에 저장된 이번 실행 메시지: ${stored.length}개`)
-for (const s of stored) console.log('  저장:', JSON.parse(s).text.replace(' ' + tag, ''))
+for (const s of stored) console.log('  저장:', JSON.parse(s).text.replace(` ${tag}`, ''))
 await Promise.all([watcher, a, b].map((r) => r.leave().catch(() => undefined)))
 await srv.shutdown()
 redis.disconnect()

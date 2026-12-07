@@ -302,18 +302,14 @@ export function createWorldRoom(deps: WorldRoomDeps) {
         text: parsed.text,
         at: now,
       }
-      // 점수 호출은 지금 바로 시작해 방 전체 채팅이 서로를 기다리지 않게 하고, 전달 순서만 큐로 지킨다.
-      const blocked = (deps.chatFilter ?? passThroughFilter).isBlocked(entry.text)
+      // 마스킹 호출은 지금 바로 시작해 방 전체 채팅이 서로를 기다리지 않게 하고, 전달 순서만 큐로 지킨다.
+      const masked = (deps.chatFilter ?? passThroughFilter).mask(entry.text)
       this.chatQueue = this.chatQueue
-        .then(() => this.publishChat(entry, blocked))
+        .then(async () => this.publishChat({ ...entry, text: await masked }))
         .catch((error) => console.error('채팅 전달 실패', error))
     }
 
-    private async publishChat(entry: ChatEntry, blocked: Promise<boolean>) {
-      if (await blocked) {
-        this.clients.getById(entry.sessionId)?.send(MSG_CHAT_REJECTED, { reason: 'filtered' })
-        return
-      }
+    private async publishChat(entry: ChatEntry) {
       try {
         await withTimeout(deps.chatHistory.append(this.channel, entry), CHAT_SAVE_TIMEOUT_MS)
       } catch (error) {

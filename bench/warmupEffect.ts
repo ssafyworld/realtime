@@ -14,7 +14,7 @@ const lat: number[] = []
 for (let i = 0; i < 12; i++) {
   const text = `안녕하세요 오늘 던전 같이 가실 분 ${mode}-${Date.now()}-${i}`
   const t = performance.now()
-  const r = await fetch(`${url}/v1/score`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }) })
+  const r = await fetch(`${url}/v1/mask`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }) })
   await r.json()
   lat.push(performance.now() - t)
 }

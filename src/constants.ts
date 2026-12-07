@@ -19,8 +19,8 @@ export const CHAT_LIMIT_WINDOW_MS = 5000
 export const CHAT_HISTORY_KEY = 'world:chat-history'
 export const CHAT_HISTORY_MAX = 50
 export const CHAT_SAVE_TIMEOUT_MS = 3000
-export const BADWORD_TIMEOUT_MS = 200
-export const BADWORD_BLOCK_THRESHOLD_DEFAULT = 0.95
+export const BADWORD_TIMEOUT_MS = 500
+export const BADWORD_THRESHOLD_DEFAULT = 0.95
 
 const MINUTE_MS = 60_000
 export const GAME_TIME_PHASES = [

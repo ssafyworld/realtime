@@ -37,8 +37,8 @@ const saved: ChatEntry[] = []
 let appendBehavior: (entry: ChatEntry) => Promise<void> = async () => undefined
 let recentFailure = false
 
-let filterBehavior: (text: string) => Promise<boolean> = async () => false
-const fakeFilter: ChatFilter = { isBlocked: (text) => filterBehavior(text) }
+let filterBehavior: (text: string) => Promise<string> = async (text) => text
+const fakeFilter: ChatFilter = { mask: (text) => filterBehavior(text) }
 
 const channelOf = new Map<string, number>()
 const channels = new Map<number, string>()
@@ -139,7 +139,7 @@ afterAll(async () => {
 })
 
 afterEach(async () => {
-  filterBehavior = async () => false
+  filterBehavior = async (text) => text
   presenceFailure = false
   presenceStatus = 0
   for (const room of open.splice(0)) {
@@ -376,24 +376,26 @@ describe('채팅', () => {
     expect(received).toHaveLength(CHAT_LIMIT_COUNT)
   })
 
-  it('필터가 막은 메시지는 저장·전달하지 않고 보낸 사람에게만 filtered를 준다', async () => {
+  it('가려진 문장을 저장하고 보낸 사람을 포함한 모두에게 전달한다', async () => {
     seed(1)
     seed(2)
     const a = track(await login(1).joinOrCreate(ROOM_NAME))
     const b = track(await login(2).joinOrCreate(ROOM_NAME))
     await waitFor(() => worldOf(b).size === 2)
-    filterBehavior = async (text) => text.includes('bad')
-    const received: any[] = []
+    filterBehavior = async (text) => text.replace('bad', '***')
+    const mine: any[] = []
+    const others: any[] = []
     const rejected: any[] = []
-    b.onMessage('chat', (message) => received.push(message))
+    a.onMessage('chat', (message) => mine.push(message.text))
+    b.onMessage('chat', (message) => others.push(message.text))
     a.onMessage('chat-rejected', (message) => rejected.push(message))
     const savedBefore = saved.length
     a.send('chat', { text: 'bad word' })
-    a.send('chat', { text: 'good' })
-    await waitFor(() => received.length === 1 && rejected.length === 1)
-    expect(rejected[0]).toEqual({ reason: 'filtered' })
-    expect(received[0].text).toBe('good')
-    expect(saved.slice(savedBefore).map((e) => e.text)).toEqual(['good'])
+    await waitFor(() => mine.length === 1 && others.length === 1)
+    expect(mine).toEqual(['*** word'])
+    expect(others).toEqual(['*** word'])
+    expect(saved.slice(savedBefore).map((e) => e.text)).toEqual(['*** word'])
+    expect(rejected).toEqual([])
   })
 
   it('필터 응답이 뒤바뀌어 도착해도 전달 순서는 보낸 순서를 지킨다', async () => {
@@ -404,7 +406,7 @@ describe('채팅', () => {
     await waitFor(() => worldOf(b).size === 2)
     filterBehavior = async (text) => {
       await new Promise((resolve) => setTimeout(resolve, text === 'first' ? 150 : 0))
-      return false
+      return text
     }
     const received: any[] = []
     b.onMessage('chat', (message) => received.push(message.text))
