@@ -16,6 +16,9 @@ export const VELOCITY_SMOOTHING = 0.5
 export const CHAT_MAX_LENGTH = 200
 export const CHAT_LIMIT_COUNT = 5
 export const CHAT_LIMIT_WINDOW_MS = 5000
+export const CHAT_HISTORY_KEY = 'world:chat-history'
+export const CHAT_HISTORY_MAX = 50
+export const CHAT_SAVE_TIMEOUT_MS = 3000
 
 const MINUTE_MS = 60_000
 export const GAME_TIME_PHASES = [
@@ -34,6 +37,7 @@ export const MSG_MOVE = 'move'
 export const MSG_CORRECTION = 'correction'
 export const MSG_CHAT = 'chat'
 export const MSG_CHAT_REJECTED = 'chat-rejected'
+export const MSG_CHAT_HISTORY = 'chat-history'
 export const MSG_PRESENCE_REFRESH = 'presence-refresh'
 export const MSG_SERVER_TIME = 'server-time'
 
@@ -47,3 +51,6 @@ export const REJECT_DUPLICATE = 'already-connected'
 export const REJECT_API_UNAVAILABLE = 'api-unavailable'
 export const USER_LOCK_TTL_SECONDS = 60
 export const USER_LOCK_RENEW_MS = 20000
+export const CHANNEL_LOCK_TTL_SECONDS = 60
+export const CHANNEL_LOCK_RENEW_MS = 20000
+export const CHANNEL_MAX = 1000

@@ -1,13 +1,20 @@
+import { randomUUID } from 'node:crypto'
+
 import { matchMaker, Room, ServerError, type AuthContext, type Client } from '@colyseus/core'
 
 import { ApiError, type ApiClient, type Presence } from '../api/apiClient.ts'
 import { phaseAt } from '../gameTime/gameTime.ts'
 import { allowChat } from '../chat/chatThrottle.ts'
 import { parseChat } from '../chat/chatMessage.ts'
+import type { ChatEntry, ChatHistory } from '../chat/chatHistory.ts'
+import type { ChannelLock } from './channelLock.ts'
+import { withTimeout } from '../chat/withTimeout.ts'
 import {
+  CHAT_SAVE_TIMEOUT_MS,
   MAX_CLIENTS,
   MAX_MESSAGES_PER_SECOND,
   MSG_CHAT,
+  MSG_CHAT_HISTORY,
   MSG_CHAT_REJECTED,
   MSG_CORRECTION,
   MSG_MOVE,
@@ -21,6 +28,7 @@ import {
   REJECT_NO_PROFILE,
   REJECT_ORIGIN,
   REJECT_UNAUTHENTICATED,
+  CHANNEL_LOCK_RENEW_MS,
   USER_LOCK_RENEW_MS,
   USER_LOCK_TTL_SECONDS,
 } from '../constants.ts'
@@ -34,6 +42,8 @@ import { createUserLock, type UserLock } from './userLock.ts'
 
 export type WorldRoomDeps = {
   api: ApiClient
+  chatHistory: ChatHistory
+  channelLock: ChannelLock
   spawn: Point
   allowedOrigins: readonly string[]
 }
@@ -82,6 +92,8 @@ export function createWorldRoom(deps: WorldRoomDeps) {
 
     private readonly sessions = new Map<string, Session>()
     private userLock!: UserLock
+    private chatQueue: Promise<void> = Promise.resolve()
+    private channel = 0
 
     static async onAuth(_token: string, _options: unknown, context: AuthContext): Promise<AuthData> {
       if (!isAllowedOrigin(context.headers.get('origin'), deps.allowedOrigins)) {
@@ -114,13 +126,15 @@ export function createWorldRoom(deps: WorldRoomDeps) {
       }
     }
 
-    onCreate() {
+    async onCreate() {
       this.userLock = createUserLock(this.presence, USER_LOCK_TTL_SECONDS)
       this.clock.setInterval(() => this.renewLocks(), USER_LOCK_RENEW_MS)
       this.syncGameTime()
       this.onMessage(MSG_MOVE, (client, message) => this.handleMove(client, message))
       this.onMessage(MSG_CHAT, (client, message) => this.handleChat(client, message))
       this.onMessage(MSG_PRESENCE_REFRESH, (client) => this.requestPresenceRefresh(client.sessionId))
+      this.channel = await deps.channelLock.claim(this.roomId)
+      this.clock.setInterval(() => void this.renewChannel(), CHANNEL_LOCK_RENEW_MS)
     }
 
     async onJoin(client: Client, _options: unknown, auth: AuthData) {
@@ -155,6 +169,12 @@ export function createWorldRoom(deps: WorldRoomDeps) {
         refreshScheduled: false,
       })
       client.send(MSG_SERVER_TIME, { now: Date.now() })
+      void this.sendChatHistory(client)
+    }
+
+    onReconnect(client: Client) {
+      client.send(MSG_SERVER_TIME, { now: Date.now() })
+      void this.sendChatHistory(client)
     }
 
     async onDrop(client: Client) {
@@ -185,6 +205,7 @@ export function createWorldRoom(deps: WorldRoomDeps) {
       const releases = Array.from(this.sessions, ([sessionId, session]) =>
         this.userLock.release(session.userId, sessionId).catch(() => undefined),
       )
+      if (this.channel) releases.push(deps.channelLock.release(this.channel, this.roomId).catch(() => undefined))
       await Promise.all(releases)
     }
 
@@ -202,6 +223,16 @@ export function createWorldRoom(deps: WorldRoomDeps) {
       this.state.timePhaseStartedAt = current.startedAt
       this.state.timePhaseEndsAt = current.endsAt
       this.clock.setTimeout(() => this.syncGameTime(), Math.max(current.endsAt - now, 1))
+    }
+
+    private async renewChannel() {
+      try {
+        if (!(await deps.channelLock.renew(this.channel, this.roomId))) {
+          console.error(`채널 ${this.channel}을 다른 방이 쓰고 있습니다`)
+        }
+      } catch (error) {
+        console.error('채널 갱신 실패', error)
+      }
     }
 
     private renewLocks() {
@@ -262,12 +293,37 @@ export function createWorldRoom(deps: WorldRoomDeps) {
         client.send(MSG_CHAT_REJECTED, { reason: 'rate-limited' })
         return
       }
-      this.broadcast(MSG_CHAT, {
+      const entry: ChatEntry = {
+        id: randomUUID(),
         sessionId: client.sessionId,
         nickname: player.nickname,
         text: parsed.text,
         at: now,
-      })
+      }
+      this.chatQueue = this.chatQueue
+        .then(() => this.publishChat(entry))
+        .catch((error) => console.error('채팅 전달 실패', error))
+    }
+
+    private async publishChat(entry: ChatEntry) {
+      try {
+        await withTimeout(deps.chatHistory.append(this.channel, entry), CHAT_SAVE_TIMEOUT_MS)
+      } catch (error) {
+        console.error('채팅 저장 실패', error)
+        this.clients.getById(entry.sessionId)?.send(MSG_CHAT_REJECTED, { reason: 'unavailable' })
+        return
+      }
+      this.broadcast(MSG_CHAT, entry)
+    }
+
+    private async sendChatHistory(client: Client) {
+      let messages: ChatEntry[] = []
+      try {
+        messages = await withTimeout(deps.chatHistory.recent(this.channel), CHAT_SAVE_TIMEOUT_MS)
+      } catch (error) {
+        console.error('채팅 내역 조회 실패', error)
+      }
+      client.send(MSG_CHAT_HISTORY, { messages })
     }
 
     private requestPresenceRefresh(sessionId: string) {

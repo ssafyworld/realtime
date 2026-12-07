@@ -18,7 +18,8 @@
     "@colyseus/redis-driver": "^0.18.7",
     "@colyseus/redis-presence": "^0.18.6",
     "@colyseus/schema": "^5.0.52",
-    "@colyseus/ws-transport": "^0.18.5"
+    "@colyseus/ws-transport": "^0.18.5",
+    "ioredis": "^5.11.1"
   },
   "devDependencies": {
     "@colyseus/sdk": "^0.18.10",
