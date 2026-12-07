@@ -10,7 +10,6 @@ import {
   MSG_CHAT_REJECTED,
   MSG_CORRECTION,
   MSG_MOVE,
-  MSG_EXPRESSION,
   MSG_PRESENCE_REFRESH,
   PATCH_RATE_MS,
   PRESENCE_REFRESH_MIN_INTERVAL_MS,
@@ -24,7 +23,7 @@ import {
   USER_LOCK_TTL_SECONDS,
 } from '../constants.ts'
 import { applyMove, createMoveBudget, type MoveBudget, type Point } from '../movement/moveBudget.ts'
-import { parseExpression } from '../expression/expressionMessage.ts'
+import { toExpression } from '../expression/expression.ts'
 import { parseMove } from '../movement/moveMessage.ts'
 import { createMotionSample, estimateVelocity, type MotionSample } from '../movement/velocity.ts'
 import { isAllowedOrigin } from '../origin.ts'
@@ -41,6 +40,7 @@ type AuthData = {
   userId: number
   nickname: string
   colors: string[] | null
+  expression: string
   studying: boolean
   studyStartedAt: number
 }
@@ -106,6 +106,7 @@ export function createWorldRoom(deps: WorldRoomDeps) {
         userId,
         nickname: presence.nickname,
         colors: presence.avatar_colors,
+        expression: toExpression(presence.expression),
         studying: presence.studying,
         studyStartedAt: presence.study_started_at ?? 0,
       }
@@ -116,7 +117,6 @@ export function createWorldRoom(deps: WorldRoomDeps) {
       this.clock.setInterval(() => this.renewLocks(), USER_LOCK_RENEW_MS)
       this.onMessage(MSG_MOVE, (client, message) => this.handleMove(client, message))
       this.onMessage(MSG_CHAT, (client, message) => this.handleChat(client, message))
-      this.onMessage(MSG_EXPRESSION, (client, message) => this.handleExpression(client, message))
       this.onMessage(MSG_PRESENCE_REFRESH, (client) => this.requestPresenceRefresh(client.sessionId))
     }
 
@@ -138,7 +138,7 @@ export function createWorldRoom(deps: WorldRoomDeps) {
       player.moving = false
       player.studying = auth.studying
       player.studyStartedAt = auth.studyStartedAt
-      player.expression = 'default'
+      player.expression = auth.expression
       this.state.players.set(client.sessionId, player)
 
       this.sessions.set(client.sessionId, {
@@ -234,13 +234,6 @@ export function createWorldRoom(deps: WorldRoomDeps) {
       }
     }
 
-    private handleExpression(client: Client, message: unknown) {
-      const player = this.state.players.get(client.sessionId)
-      const expression = parseExpression(message)
-      if (!player || !expression) return
-      player.expression = expression
-    }
-
     private handleChat(client: Client, message: unknown) {
       const session = this.sessions.get(client.sessionId)
       const player = this.state.players.get(client.sessionId)
@@ -294,6 +287,7 @@ export function createWorldRoom(deps: WorldRoomDeps) {
         if (!player) return
         if (presence.nickname) player.nickname = presence.nickname
         if (presence.avatar_colors) player.colors = colorsOf(presence.avatar_colors)
+        player.expression = toExpression(presence.expression)
         player.studying = presence.studying
         player.studyStartedAt = presence.study_started_at ?? 0
       } catch {

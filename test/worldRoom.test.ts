@@ -34,6 +34,7 @@ function seed(id: number, overrides: Partial<Presence> = {}) {
     id,
     nickname: `user${id}`,
     avatar_colors: ['#111111', '#222222', '#333333', '#444444'],
+    expression: 'default',
     studying: false,
     study_started_at: null,
     ...overrides,
@@ -292,46 +293,36 @@ describe('채팅', () => {
 })
 
 describe('표정', () => {
-  it('처음에는 기본 표정이다', async () => {
+  it('저장된 표정이 없으면 기본 표정이다', async () => {
     seed(1)
     const a = track(await login(1).joinOrCreate(ROOM_NAME))
     await waitFor(() => worldOf(a).size === 1)
     expect(worldOf(a).get(a.sessionId).expression).toBe('default')
   })
 
-  it('표정을 바꾸면 다른 사람에게도 보인다', async () => {
-    seed(1)
-    seed(2)
-    const a = track(await login(1).joinOrCreate(ROOM_NAME))
-    const b = track(await login(2).joinOrCreate(ROOM_NAME))
-    await waitFor(() => worldOf(b).size === 2)
-    a.send('expression', { expression: 'smile' })
-    await waitFor(() => worldOf(b).get(a.sessionId)?.expression === 'smile')
-    a.send('expression', { expression: 'cry' })
-    await waitFor(() => worldOf(b).get(a.sessionId)?.expression === 'cry')
-  })
-
-  it('허용되지 않은 값은 무시한다', async () => {
-    seed(1)
+  it('저장된 표정으로 입장한다', async () => {
+    seed(1, { expression: 'smile' })
     const a = track(await login(1).joinOrCreate(ROOM_NAME))
     await waitFor(() => worldOf(a).size === 1)
-    a.send('expression', { expression: 'smile' })
-    await waitFor(() => worldOf(a).get(a.sessionId).expression === 'smile')
-    a.send('expression', { expression: 'evil' })
-    a.send('expression', { expression: 123 })
-    a.send('expression', 'angry')
-    await new Promise((resolve) => setTimeout(resolve, 200))
     expect(worldOf(a).get(a.sessionId).expression).toBe('smile')
   })
 
-  it('다른 사람의 표정은 바꿀 수 없다', async () => {
+  it('저장된 값이 목록에 없으면 기본 표정으로 입장한다', async () => {
+    seed(1, { expression: 'evil' })
+    const a = track(await login(1).joinOrCreate(ROOM_NAME))
+    await waitFor(() => worldOf(a).size === 1)
+    expect(worldOf(a).get(a.sessionId).expression).toBe('default')
+  })
+
+  it('presence-refresh를 받으면 바뀐 표정이 다른 사람에게도 보인다', async () => {
     seed(1)
     seed(2)
     const a = track(await login(1).joinOrCreate(ROOM_NAME))
     const b = track(await login(2).joinOrCreate(ROOM_NAME))
     await waitFor(() => worldOf(b).size === 2)
-    a.send('expression', { expression: 'angry', sessionId: b.sessionId })
-    await waitFor(() => worldOf(b).get(a.sessionId)?.expression === 'angry')
+    seed(1, { expression: 'cry' })
+    a.send('presence-refresh')
+    await waitFor(() => worldOf(b).get(a.sessionId)?.expression === 'cry')
     expect(worldOf(b).get(b.sessionId).expression).toBe('default')
   })
 })
