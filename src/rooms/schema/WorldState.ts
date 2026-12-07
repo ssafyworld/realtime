@@ -21,6 +21,9 @@ export type PlayerState = SchemaType<typeof PlayerState>
 export const WorldState = schema(
   {
     players: t.map(PlayerState),
+    timePhase: t.string(),
+    timePhaseStartedAt: t.number(),
+    timePhaseEndsAt: t.number(),
   },
   'WorldState',
 )

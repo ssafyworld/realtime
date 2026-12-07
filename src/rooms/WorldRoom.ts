@@ -1,6 +1,7 @@
 import { matchMaker, Room, ServerError, type AuthContext, type Client } from '@colyseus/core'
 
 import { ApiError, type ApiClient, type Presence } from '../api/apiClient.ts'
+import { phaseAt } from '../gameTime/gameTime.ts'
 import { allowChat } from '../chat/chatThrottle.ts'
 import { parseChat } from '../chat/chatMessage.ts'
 import {
@@ -11,6 +12,7 @@ import {
   MSG_CORRECTION,
   MSG_MOVE,
   MSG_PRESENCE_REFRESH,
+  MSG_SERVER_TIME,
   PATCH_RATE_MS,
   PRESENCE_REFRESH_MIN_INTERVAL_MS,
   RECONNECT_SECONDS,
@@ -115,6 +117,7 @@ export function createWorldRoom(deps: WorldRoomDeps) {
     onCreate() {
       this.userLock = createUserLock(this.presence, USER_LOCK_TTL_SECONDS)
       this.clock.setInterval(() => this.renewLocks(), USER_LOCK_RENEW_MS)
+      this.syncGameTime()
       this.onMessage(MSG_MOVE, (client, message) => this.handleMove(client, message))
       this.onMessage(MSG_CHAT, (client, message) => this.handleChat(client, message))
       this.onMessage(MSG_PRESENCE_REFRESH, (client) => this.requestPresenceRefresh(client.sessionId))
@@ -151,6 +154,7 @@ export function createWorldRoom(deps: WorldRoomDeps) {
         refreshQueued: false,
         refreshScheduled: false,
       })
+      client.send(MSG_SERVER_TIME, { now: Date.now() })
     }
 
     async onDrop(client: Client) {
@@ -189,6 +193,15 @@ export function createWorldRoom(deps: WorldRoomDeps) {
       if (!session?.reconnection) return
       session.reconnection.reject()
       await this.userLock.release(session.userId, sessionId)
+    }
+
+    private syncGameTime() {
+      const now = Date.now()
+      const current = phaseAt(now)
+      this.state.timePhase = current.phase
+      this.state.timePhaseStartedAt = current.startedAt
+      this.state.timePhaseEndsAt = current.endsAt
+      this.clock.setTimeout(() => this.syncGameTime(), Math.max(current.endsAt - now, 1))
     }
 
     private renewLocks() {
