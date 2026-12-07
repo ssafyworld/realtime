@@ -6,7 +6,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { ApiError, type ApiClient, type Presence } from '../src/api/apiClient.ts'
 import type { ChatEntry, ChatHistory } from '../src/chat/chatHistory.ts'
 import type { ChannelLock } from '../src/rooms/channelLock.ts'
-import { CHAT_LIMIT_COUNT, MOVE_BUDGET_CAP, MSG_SERVER_TIME, ROOM_NAME } from '../src/constants.ts'
+import { CHAT_LIMIT_COUNT, MOVE_BUDGET_CAP, MSG_SERVER_TIME, MSG_STUDY_SYNC, ROOM_NAME } from '../src/constants.ts'
 import { phaseAt } from '../src/gameTime/gameTime.ts'
 import { createServer } from '../src/server.ts'
 
@@ -17,6 +17,8 @@ const SPAWN = { x: 840, y: 840 }
 const presences = new Map<number, Presence>()
 let presenceFailure = false
 let presenceStatus = 0
+const stopCalls: number[] = []
+let stopBehavior: (userId: number) => Promise<void> = async () => undefined
 
 const fakeApi: ApiClient = {
   async fetchMe(cookie) {
@@ -29,6 +31,11 @@ const fakeApi: ApiClient = {
     const presence = presences.get(userId)
     if (!presence) throw new ApiError(404, 'not found')
     return presence
+  },
+  async stopStudy(userId) {
+    stopCalls.push(userId)
+    await stopBehavior(userId)
+    return { stopped: true }
   },
 }
 
@@ -150,6 +157,8 @@ afterEach(async () => {
   channelOf.clear()
   appendBehavior = async () => undefined
   recentFailure = false
+  stopCalls.length = 0
+  stopBehavior = async () => undefined
 })
 
 function worldOf(room: { state: any }) {
@@ -762,5 +771,73 @@ describe('방이 여러 개일 때', () => {
 
     expect(fresh.roomId).toBe(second)
     await rejection(sdk.reconnect(token))
+  })
+})
+
+describe('끊김과 공부 종료', () => {
+  async function drop(uid: number) {
+    seed(uid)
+    const sdk = login(uid)
+    const room = await sdk.joinOrCreate(ROOM_NAME)
+    room.reconnection.enabled = false
+    const token = room.reconnectionToken
+    dropConnection(room)
+    return { sdk, token }
+  }
+
+  it('연결이 끊기면 그 사용자의 공부 종료를 요청한다', async () => {
+    const { sdk, token } = await drop(1)
+
+    await waitFor(() => stopCalls.length === 1)
+    expect(stopCalls).toEqual([1])
+    track(await sdk.reconnect(token))
+  })
+
+  it('종료 요청이 끝난 뒤에 다시 연결한 쪽에 study-sync를 보낸다', async () => {
+    let finish = () => {}
+    stopBehavior = () => new Promise<void>((resolve) => (finish = resolve))
+    const { sdk, token } = await drop(1)
+    await waitFor(() => stopCalls.length === 1)
+
+    const back = track(await sdk.reconnect(token))
+    let synced = 0
+    back.onMessage(MSG_STUDY_SYNC, () => synced++)
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(synced).toBe(0)
+
+    finish()
+    await waitFor(() => synced === 1)
+  })
+
+  it('종료 요청이 실패해도 한 번만 시도하고 다시 연결된다', async () => {
+    stopBehavior = async () => {
+      throw new ApiError(0, 'down')
+    }
+    const { sdk, token } = await drop(1)
+    await waitFor(() => stopCalls.length === 1)
+
+    const back = track(await sdk.reconnect(token))
+    let synced = 0
+    back.onMessage(MSG_STUDY_SYNC, () => synced++)
+    await waitFor(() => synced === 1)
+    expect(stopCalls).toEqual([1])
+  })
+
+  it('스스로 나가면 종료를 요청하지 않는다', async () => {
+    seed(1)
+    const room = await login(1).joinOrCreate(ROOM_NAME)
+    await room.leave()
+    await new Promise((resolve) => setTimeout(resolve, 100))
+
+    expect(stopCalls).toEqual([])
+  })
+
+  it('거부된 두 번째 접속은 종료를 요청하지 않는다', async () => {
+    seed(1)
+    track(await login(1).joinOrCreate(ROOM_NAME))
+    await rejection(login(1).joinOrCreate(ROOM_NAME))
+    await new Promise((resolve) => setTimeout(resolve, 100))
+
+    expect(stopCalls).toEqual([])
   })
 })
