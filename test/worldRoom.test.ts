@@ -4,6 +4,7 @@ import { boot, type ColyseusTestServer } from '@colyseus/testing'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 
 import { ApiError, type ApiClient, type Presence } from '../src/api/apiClient.ts'
+import type { ChatFilter } from '../src/chat/chatFilter.ts'
 import type { ChatEntry, ChatHistory } from '../src/chat/chatHistory.ts'
 import type { ChannelLock } from '../src/rooms/channelLock.ts'
 import { CHAT_LIMIT_COUNT, MOVE_BUDGET_CAP, MSG_SERVER_TIME, ROOM_NAME } from '../src/constants.ts'
@@ -35,6 +36,9 @@ const fakeApi: ApiClient = {
 const saved: ChatEntry[] = []
 let appendBehavior: (entry: ChatEntry) => Promise<void> = async () => undefined
 let recentFailure = false
+
+let filterBehavior: (text: string) => Promise<boolean> = async () => false
+const fakeFilter: ChatFilter = { isBlocked: (text) => filterBehavior(text) }
 
 const channelOf = new Map<string, number>()
 const channels = new Map<number, string>()
@@ -121,6 +125,7 @@ beforeAll(async () => {
     createServer({
       api: fakeApi,
       chatHistory: fakeHistory,
+      chatFilter: fakeFilter,
       channelLock: fakeChannelLock,
       allowedOrigins: [ORIGIN],
       spawn: SPAWN,
@@ -134,6 +139,7 @@ afterAll(async () => {
 })
 
 afterEach(async () => {
+  filterBehavior = async () => false
   presenceFailure = false
   presenceStatus = 0
   for (const room of open.splice(0)) {
@@ -368,6 +374,44 @@ describe('채팅', () => {
     await waitFor(() => rejected.length === 2)
     expect(rejected[0]).toEqual({ reason: 'rate-limited' })
     expect(received).toHaveLength(CHAT_LIMIT_COUNT)
+  })
+
+  it('필터가 막은 메시지는 저장·전달하지 않고 보낸 사람에게만 filtered를 준다', async () => {
+    seed(1)
+    seed(2)
+    const a = track(await login(1).joinOrCreate(ROOM_NAME))
+    const b = track(await login(2).joinOrCreate(ROOM_NAME))
+    await waitFor(() => worldOf(b).size === 2)
+    filterBehavior = async (text) => text.includes('bad')
+    const received: any[] = []
+    const rejected: any[] = []
+    b.onMessage('chat', (message) => received.push(message))
+    a.onMessage('chat-rejected', (message) => rejected.push(message))
+    const savedBefore = saved.length
+    a.send('chat', { text: 'bad word' })
+    a.send('chat', { text: 'good' })
+    await waitFor(() => received.length === 1 && rejected.length === 1)
+    expect(rejected[0]).toEqual({ reason: 'filtered' })
+    expect(received[0].text).toBe('good')
+    expect(saved.slice(savedBefore).map((e) => e.text)).toEqual(['good'])
+  })
+
+  it('필터 응답이 뒤바뀌어 도착해도 전달 순서는 보낸 순서를 지킨다', async () => {
+    seed(1)
+    seed(2)
+    const a = track(await login(1).joinOrCreate(ROOM_NAME))
+    const b = track(await login(2).joinOrCreate(ROOM_NAME))
+    await waitFor(() => worldOf(b).size === 2)
+    filterBehavior = async (text) => {
+      await new Promise((resolve) => setTimeout(resolve, text === 'first' ? 150 : 0))
+      return false
+    }
+    const received: any[] = []
+    b.onMessage('chat', (message) => received.push(message.text))
+    a.send('chat', { text: 'first' })
+    a.send('chat', { text: 'second' })
+    await waitFor(() => received.length === 2)
+    expect(received).toEqual(['first', 'second'])
   })
 
   it('너무 긴 메시지는 전달하지 않는다', async () => {

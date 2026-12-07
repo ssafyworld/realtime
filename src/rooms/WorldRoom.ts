@@ -6,6 +6,7 @@ import { ApiError, type ApiClient, type Presence } from '../api/apiClient.ts'
 import { phaseAt } from '../gameTime/gameTime.ts'
 import { allowChat } from '../chat/chatThrottle.ts'
 import { parseChat } from '../chat/chatMessage.ts'
+import { passThroughFilter, type ChatFilter } from '../chat/chatFilter.ts'
 import type { ChatEntry, ChatHistory } from '../chat/chatHistory.ts'
 import type { ChannelLock } from './channelLock.ts'
 import { withTimeout } from '../chat/withTimeout.ts'
@@ -43,6 +44,7 @@ import { createUserLock, type UserLock } from './userLock.ts'
 export type WorldRoomDeps = {
   api: ApiClient
   chatHistory: ChatHistory
+  chatFilter?: ChatFilter
   channelLock: ChannelLock
   spawn: Point
   allowedOrigins: readonly string[]
@@ -300,12 +302,18 @@ export function createWorldRoom(deps: WorldRoomDeps) {
         text: parsed.text,
         at: now,
       }
+      // 점수 호출은 지금 바로 시작해 방 전체 채팅이 서로를 기다리지 않게 하고, 전달 순서만 큐로 지킨다.
+      const blocked = (deps.chatFilter ?? passThroughFilter).isBlocked(entry.text)
       this.chatQueue = this.chatQueue
-        .then(() => this.publishChat(entry))
+        .then(() => this.publishChat(entry, blocked))
         .catch((error) => console.error('채팅 전달 실패', error))
     }
 
-    private async publishChat(entry: ChatEntry) {
+    private async publishChat(entry: ChatEntry, blocked: Promise<boolean>) {
+      if (await blocked) {
+        this.clients.getById(entry.sessionId)?.send(MSG_CHAT_REJECTED, { reason: 'filtered' })
+        return
+      }
       try {
         await withTimeout(deps.chatHistory.append(this.channel, entry), CHAT_SAVE_TIMEOUT_MS)
       } catch (error) {
