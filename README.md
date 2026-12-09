@@ -22,6 +22,8 @@ SSAFY WORLD 실시간 서버. Colyseus(WebSocket)로 접속, 이동 동기화, �
 | `BADWORD_API_URL` | 비속어 점수 API 주소(`badword-detector`를 직접 실행, 보통 `http://localhost:8001`. 실행 방법은 그 저장소 README). 비우면 필터를 끈다 |
 | `BADWORD_THRESHOLD` | 문장 점수가 이 값 이상이면 비속어 어절을 `*`로 가린다 (기본 0.95) |
 | `SPAWN_X`, `SPAWN_Y` | 접속 시 시작 위치 |
+| `SURVIVAL_MIN_PLAYERS` | 서바이벌 시작 최소 인원 (기본 20) |
+| `SURVIVAL_TIME_OFFSET_MS` | 서바이벌 일정을 앞으로 당긴다 (개발·테스트용, 운영은 비워 둔다. 기본 0) |
 
 ## 명령
 

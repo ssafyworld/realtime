@@ -27,6 +27,8 @@ export const WorldState = schema(
     timePhase: t.string(),
     timePhaseStartedAt: t.number(),
     timePhaseEndsAt: t.number(),
+    survivalStartsAt: t.number(),
+    survivalJoined: t.number(),
   },
   'WorldState',
 )

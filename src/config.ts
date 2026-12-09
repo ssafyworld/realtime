@@ -1,4 +1,11 @@
-import { BADWORD_THRESHOLD_DEFAULT, MAP_HEIGHT, MAP_WIDTH } from './constants.ts'
+import {
+  BADWORD_THRESHOLD_DEFAULT,
+  MAP_HEIGHT,
+  MAP_WIDTH,
+  SURVIVAL_INTERVAL_MS,
+  SURVIVAL_MAX_PLAYERS,
+  SURVIVAL_MIN_PLAYERS,
+} from './constants.ts'
 
 function required(name: string): string {
   const value = process.env[name]
@@ -20,6 +27,8 @@ export type Config = {
   badwordThreshold: number
   spawnX: number
   spawnY: number
+  survivalMinPlayers: number
+  survivalTimeOffsetMs: number
 }
 
 function numeric(name: string, fallback: string, min: number, max: number): number {
@@ -44,5 +53,7 @@ export function loadConfig(): Config {
     badwordThreshold: numeric('BADWORD_THRESHOLD', String(BADWORD_THRESHOLD_DEFAULT), 0, 1),
     spawnX: numeric('SPAWN_X', '840', 0, MAP_WIDTH),
     spawnY: numeric('SPAWN_Y', '840', 0, MAP_HEIGHT),
+    survivalMinPlayers: numeric('SURVIVAL_MIN_PLAYERS', String(SURVIVAL_MIN_PLAYERS), 1, SURVIVAL_MAX_PLAYERS),
+    survivalTimeOffsetMs: numeric('SURVIVAL_TIME_OFFSET_MS', '0', 0, SURVIVAL_INTERVAL_MS),
   }
 }

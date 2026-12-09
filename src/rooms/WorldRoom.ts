@@ -2,8 +2,11 @@ import { randomUUID } from 'node:crypto'
 
 import { matchMaker, Room, ServerError, type AuthContext, type Client } from '@colyseus/core'
 
-import { ApiError, type ApiClient, type Presence } from '../api/apiClient.ts'
-import { phaseAt } from '../gameTime/gameTime.ts'
+import type { ApiClient, Presence } from '../api/apiClient.ts'
+import type { PhaseWindow } from '../gameTime/gameTime.ts'
+import type { MatchRecord } from '../survival/matchRecord.ts'
+import type { MatchSlot } from '../survival/schedule.ts'
+import type { SurvivalRules } from '../survival/rules.ts'
 import { allowChat } from '../chat/chatThrottle.ts'
 import { parseChat } from '../chat/chatMessage.ts'
 import { passThroughFilter, type ChatFilter } from '../chat/chatFilter.ts'
@@ -22,23 +25,28 @@ import {
   MSG_PRESENCE_REFRESH,
   MSG_SERVER_TIME,
   MSG_STUDY_SYNC,
+  MSG_SURVIVAL_ACCEPT,
+  MSG_SURVIVAL_ACCEPTED,
+  MSG_SURVIVAL_GO,
+  MSG_SURVIVAL_DECLINE,
+  SURVIVAL_JOINED_CHANNEL,
+  MSG_SURVIVAL_INVITE,
+  MSG_SURVIVAL_REJECTED,
   PATCH_RATE_MS,
   PRESENCE_REFRESH_MIN_INTERVAL_MS,
   RECONNECT_SECONDS,
-  REJECT_API_UNAVAILABLE,
   REJECT_DUPLICATE,
-  REJECT_NO_PROFILE,
-  REJECT_ORIGIN,
-  REJECT_UNAUTHENTICATED,
   CHANNEL_LOCK_RENEW_MS,
   USER_LOCK_RENEW_MS,
   USER_LOCK_TTL_SECONDS,
 } from '../constants.ts'
-import { applyMove, createMoveBudget, type MoveBudget, type Point } from '../movement/moveBudget.ts'
+import { createMoveBudget, type MoveBudget, type Point } from '../movement/moveBudget.ts'
 import { toExpression } from '../expression/expression.ts'
 import { parseMove } from '../movement/moveMessage.ts'
-import { createMotionSample, estimateVelocity, type MotionSample } from '../movement/velocity.ts'
-import { isAllowedOrigin } from '../origin.ts'
+import { movePlayer } from '../movement/movePlayer.ts'
+import { createMotionSample, type MotionSample } from '../movement/velocity.ts'
+import { FORBIDDEN, identify, loadProfile } from './authenticate.ts'
+import { keepGameTime } from './keepGameTime.ts'
 import { PlayerState, WorldState, colorsOf } from './schema/WorldState.ts'
 import { createUserLock, type UserLock } from './userLock.ts'
 
@@ -49,6 +57,10 @@ export type WorldRoomDeps = {
   channelLock: ChannelLock
   spawn: Point
   allowedOrigins: readonly string[]
+  record: MatchRecord
+  rules: SurvivalRules
+  phase: (now: number) => PhaseWindow
+  schedule: (now: number) => MatchSlot
 }
 
 type AuthData = {
@@ -71,20 +83,6 @@ type Session = {
   refreshQueued: boolean
   refreshScheduled: boolean
   reconnection?: ReturnType<Room['allowReconnection']>
-}
-
-const FORBIDDEN = 403
-
-function toMeError(error: unknown): ServerError {
-  if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
-    return new ServerError(FORBIDDEN, REJECT_UNAUTHENTICATED)
-  }
-  return toUnavailableError(error)
-}
-
-function toUnavailableError(error: unknown): ServerError {
-  console.error('api 호출 실패', error)
-  return new ServerError(503, REJECT_API_UNAVAILABLE)
 }
 
 function wear(player: PlayerState, equipment: Presence['equipment']) {
@@ -121,25 +119,8 @@ export function createWorldRoom(deps: WorldRoomDeps) {
     private channel = 0
 
     static async onAuth(_token: string, _options: unknown, context: AuthContext): Promise<AuthData> {
-      if (!isAllowedOrigin(context.headers.get('origin'), deps.allowedOrigins)) {
-        throw new ServerError(FORBIDDEN, REJECT_ORIGIN)
-      }
-      const cookie = context.headers.get('cookie')
-      if (!cookie) throw new ServerError(FORBIDDEN, REJECT_UNAUTHENTICATED)
-
-      let userId: number
-      try {
-        userId = (await deps.api.fetchMe(cookie)).id
-      } catch (error) {
-        throw toMeError(error)
-      }
-      let presence: Presence
-      try {
-        presence = await deps.api.fetchPresence(userId)
-      } catch (error) {
-        throw toUnavailableError(error)
-      }
-      if (!presence.nickname) throw new ServerError(FORBIDDEN, REJECT_NO_PROFILE)
+      const userId = await identify(deps.api, deps.allowedOrigins, context)
+      const presence = await loadProfile(deps.api, userId)
 
       return {
         userId,
@@ -155,10 +136,14 @@ export function createWorldRoom(deps: WorldRoomDeps) {
     async onCreate() {
       this.userLock = createUserLock(this.presence, USER_LOCK_TTL_SECONDS)
       this.clock.setInterval(() => this.renewLocks(), USER_LOCK_RENEW_MS)
-      this.syncGameTime()
+      keepGameTime(this.clock, this.state, deps.phase)
+      await this.presence.subscribe(SURVIVAL_JOINED_CHANNEL, this.refreshJoined)
+      this.syncSurvival()
       this.onMessage(MSG_MOVE, (client, message) => this.handleMove(client, message))
       this.onMessage(MSG_CHAT, (client, message) => this.handleChat(client, message))
       this.onMessage(MSG_PRESENCE_REFRESH, (client) => this.requestPresenceRefresh(client.sessionId))
+      this.onMessage(MSG_SURVIVAL_ACCEPT, (client) => this.acceptSurvival(client))
+      this.onMessage(MSG_SURVIVAL_DECLINE, (client) => this.declineSurvival(client))
       this.channel = await deps.channelLock.claim(this.roomId)
       this.clock.setInterval(() => void this.renewChannel(), CHANNEL_LOCK_RENEW_MS)
     }
@@ -198,12 +183,14 @@ export function createWorldRoom(deps: WorldRoomDeps) {
       client.send(MSG_SERVER_TIME, { now: Date.now() })
       void this.sendChatHistory(client)
       void this.syncStudy(client)
+      void this.offerSurvival(client)
     }
 
     onReconnect(client: Client) {
       client.send(MSG_SERVER_TIME, { now: Date.now() })
       void this.sendChatHistory(client)
       void this.syncStudy(client)
+      void this.offerSurvival(client)
     }
 
     async onDrop(client: Client) {
@@ -232,6 +219,7 @@ export function createWorldRoom(deps: WorldRoomDeps) {
     }
 
     async onDispose() {
+      await this.presence.unsubscribe(SURVIVAL_JOINED_CHANNEL, this.refreshJoined)
       const releases = Array.from(this.sessions, ([sessionId, session]) =>
         this.userLock.release(session.userId, sessionId).catch(() => undefined),
       )
@@ -254,13 +242,84 @@ export function createWorldRoom(deps: WorldRoomDeps) {
       this.requestPresenceRefresh(client.sessionId)
     }
 
-    private syncGameTime() {
+    private syncSurvival() {
       const now = Date.now()
-      const current = phaseAt(now)
-      this.state.timePhase = current.phase
-      this.state.timePhaseStartedAt = current.startedAt
-      this.state.timePhaseEndsAt = current.endsAt
-      this.clock.setTimeout(() => this.syncGameTime(), Math.max(current.endsAt - now, 1))
+      const { nextStartsAt } = deps.schedule(now)
+      const changed = this.state.survivalStartsAt !== nextStartsAt
+      this.state.survivalStartsAt = nextStartsAt
+      this.clock.setTimeout(() => this.syncSurvival(), Math.max(nextStartsAt - now, 1))
+      if (!changed) return
+      this.state.survivalJoined = 0
+      this.refreshJoined()
+      for (const client of this.clients) void this.offerSurvival(client)
+    }
+
+    private readonly refreshJoined = () => {
+      const match = this.state.survivalStartsAt
+      deps.record
+        .countInvited(match)
+        .then((count) => {
+          if (match === this.state.survivalStartsAt) this.state.survivalJoined = count
+        })
+        .catch((error) => console.error('서바이벌 참가 인원 확인 실패', error))
+    }
+
+    private announceJoined() {
+      void Promise.resolve(this.presence.publish(SURVIVAL_JOINED_CHANNEL, true)).catch((error) =>
+        console.error('서바이벌 참가 인원 알림 실패', error),
+      )
+    }
+
+    private async offerSurvival(client: Client) {
+      const session = this.sessions.get(client.sessionId)
+      if (!session) return
+      const now = Date.now()
+      const { startedAt, nextStartsAt } = deps.schedule(now)
+      try {
+        if (
+          now < startedAt + deps.rules.joinWindowMs &&
+          (await deps.record.isInvited(startedAt, session.userId)) &&
+          !(await deps.record.hasLeft(startedAt, session.userId))
+        ) {
+          client.send(MSG_SURVIVAL_GO, { match: startedAt })
+        }
+        const accepted = await deps.record.isInvited(nextStartsAt, session.userId)
+        client.send(MSG_SURVIVAL_INVITE, { match: nextStartsAt, accepted })
+      } catch (error) {
+        console.error('서바이벌 초대 확인 실패', session.userId, error)
+      }
+    }
+
+    private async acceptSurvival(client: Client) {
+      const session = this.sessions.get(client.sessionId)
+      if (!session) return
+      const match = deps.schedule(Date.now()).nextStartsAt
+      try {
+        const invited = await deps.record.invite(match, session.userId, deps.rules.maxPlayers)
+        if (!invited) {
+          client.send(MSG_SURVIVAL_REJECTED, { reason: 'full' })
+          return
+        }
+        client.send(MSG_SURVIVAL_ACCEPTED, { match })
+        this.announceJoined()
+      } catch (error) {
+        console.error('서바이벌 수락 저장 실패', session.userId, error)
+        client.send(MSG_SURVIVAL_REJECTED, { reason: 'unavailable' })
+      }
+    }
+
+    private async declineSurvival(client: Client) {
+      const session = this.sessions.get(client.sessionId)
+      if (!session) return
+      const match = deps.schedule(Date.now()).nextStartsAt
+      try {
+        await deps.record.withdraw(match, session.userId)
+        client.send(MSG_SURVIVAL_INVITE, { match, accepted: false })
+        this.announceJoined()
+      } catch (error) {
+        console.error('서바이벌 불참 저장 실패', session.userId, error)
+        client.send(MSG_SURVIVAL_REJECTED, { reason: 'unavailable' })
+      }
     }
 
     private async renewChannel() {
@@ -285,35 +344,8 @@ export function createWorldRoom(deps: WorldRoomDeps) {
       const parsed = parseMove(message)
       if (!session || !player || !parsed) return
 
-      const now = Date.now()
-      const result = applyMove(session.budget, { x: player.x, y: player.y }, parsed, now)
-      if (!result.accepted) {
-        player.vx = 0
-        player.vy = 0
-        session.motion = { ...session.motion, vx: 0, vy: 0 }
-        client.send(MSG_CORRECTION, result.position)
-        return
-      }
-      const velocity = estimateVelocity(session.motion, {
-        x: result.position.x,
-        y: result.position.y,
-        at: now,
-        moving: parsed.moving,
-      })
-      player.x = result.position.x
-      player.y = result.position.y
-      player.vx = velocity.vx
-      player.vy = velocity.vy
-      player.facing = parsed.facing
-      player.moving = parsed.moving
-      session.motion = {
-        x: player.x,
-        y: player.y,
-        at: now,
-        moving: parsed.moving,
-        vx: velocity.vx,
-        vy: velocity.vy,
-      }
+      const correction = movePlayer(session, player, parsed, Date.now())
+      if (correction) client.send(MSG_CORRECTION, correction)
     }
 
     private handleChat(client: Client, message: unknown) {
