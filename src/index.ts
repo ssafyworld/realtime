@@ -8,6 +8,8 @@ import { createRedisChatHistory } from './chat/chatHistory.ts'
 import { loadConfig } from './config.ts'
 import { CHANNEL_LOCK_TTL_SECONDS } from './constants.ts'
 import { createRedisChannelLock } from './rooms/channelLock.ts'
+import { createRedisMatchRecord } from './survival/matchRecord.ts'
+import { slotAt } from './survival/schedule.ts'
 import { createServer } from './server.ts'
 
 const config = loadConfig()
@@ -25,6 +27,10 @@ const server = createServer({
   channelLock: createRedisChannelLock(redis, CHANNEL_LOCK_TTL_SECONDS),
   allowedOrigins: config.allowedOrigins,
   spawn: { x: config.spawnX, y: config.spawnY },
+  record: createRedisMatchRecord(redis),
+  serviceToken: config.serviceToken,
+  rules: { minPlayers: config.survivalMinPlayers },
+  schedule: (now) => slotAt(now, config.survivalTimeOffsetMs),
   presence: new RedisPresence(config.redisUrl),
   driver: new RedisDriver(config.redisUrl),
 })

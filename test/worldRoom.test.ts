@@ -10,6 +10,7 @@ import type { ChannelLock } from '../src/rooms/channelLock.ts'
 import { CHAT_LIMIT_COUNT, MOVE_BUDGET_CAP, MSG_SERVER_TIME, MSG_STUDY_SYNC, ROOM_NAME } from '../src/constants.ts'
 import { phaseAt } from '../src/gameTime/gameTime.ts'
 import { createServer } from '../src/server.ts'
+import { fakeMatchRecord } from './fakeMatchRecord.ts'
 
 const ORIGIN = 'http://localhost:5173'
 const ENDPOINT = 'ws://localhost:2568'
@@ -37,6 +38,13 @@ const fakeApi: ApiClient = {
     stopCalls.push(userId)
     await stopBehavior(userId)
     return { stopped: true }
+  },
+  async steal() {
+    const balance = { balance_ms: 0, debt_ms: 0, steal_seq: 0 }
+    return { amount_ms: 0, thief: balance, victim: balance }
+  },
+  async forfeit() {
+    return { balance_ms: 0, debt_ms: 0 }
   },
 }
 
@@ -83,7 +91,7 @@ function seed(id: number, overrides: Partial<Presence> = {}) {
     nickname: `user${id}`,
     avatar_colors: ['#111111', '#222222', '#333333', '#444444'],
     expression: 'default',
-    equipment: { hat: null, glasses: null, top: null },
+    equipment: { hat: null, glasses: null, top: null, weapon: 'club' },
     studying: false,
     study_started_at: null,
     ...overrides,
@@ -137,6 +145,8 @@ beforeAll(async () => {
       channelLock: fakeChannelLock,
       allowedOrigins: [ORIGIN],
       spawn: SPAWN,
+      record: fakeMatchRecord(),
+      serviceToken: 'test-token',
       gracefullyShutdown: false,
     }),
   )
@@ -607,7 +617,7 @@ describe('표정', () => {
 
 describe('착용 아이템', () => {
   it('착용한 아이템으로 입장하고 빈 칸은 빈 문자열이다', async () => {
-    seed(1, { equipment: { hat: 'crown', glasses: null, top: 'hoodie' } })
+    seed(1, { equipment: { hat: 'crown', glasses: null, top: 'hoodie', weapon: 'club' } })
     const a = track(await login(1).joinOrCreate(ROOM_NAME))
     await waitFor(() => worldOf(a).size === 1)
     const me = worldOf(a).get(a.sessionId)
@@ -615,12 +625,12 @@ describe('착용 아이템', () => {
   })
 
   it('presence-refresh를 받으면 갈아입은 아이템이 다른 사람에게도 보인다', async () => {
-    seed(1, { equipment: { hat: 'crown', glasses: null, top: null } })
+    seed(1, { equipment: { hat: 'crown', glasses: null, top: null, weapon: 'club' } })
     seed(2)
     const a = track(await login(1).joinOrCreate(ROOM_NAME))
     const b = track(await login(2).joinOrCreate(ROOM_NAME))
     await waitFor(() => worldOf(b).size === 2)
-    seed(1, { equipment: { hat: null, glasses: 'goggles', top: null } })
+    seed(1, { equipment: { hat: null, glasses: 'goggles', top: null, weapon: 'club' } })
     a.send('presence-refresh')
     await waitFor(() => worldOf(b).get(a.sessionId)?.glasses === 'goggles')
     expect(worldOf(b).get(a.sessionId).hat).toBe('')
